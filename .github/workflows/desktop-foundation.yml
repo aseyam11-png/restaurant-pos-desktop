@@ -79,6 +79,27 @@ jobs:
         run: |
           mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true -f services/local-api/pom.xml package
           node -e "const fs=require('node:fs');fs.mkdirSync('apps/desktop/resources',{recursive:true});fs.copyFileSync('services/local-api/target/restaurant-pos-local-api.jar','apps/desktop/resources/restaurant-pos-local-api.jar')"
+      - name: Build bundled Java 21 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $runtimePath = Join-Path $PWD "apps/desktop/resources/jre"
+          if (Test-Path $runtimePath) { Remove-Item $runtimePath -Recurse -Force }
+          $jlink = Join-Path $env:JAVA_HOME "bin/jlink.exe"
+          $jmods = Join-Path $env:JAVA_HOME "jmods"
+          & $jlink --module-path $jmods --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output $runtimePath
+          if ($LASTEXITCODE -ne 0) { throw "jlink failed to create the bundled Java runtime." }
+          & (Join-Path $runtimePath "bin/java.exe") -version
+          if ($LASTEXITCODE -ne 0) { throw "The bundled Java runtime could not start." }
+      - name: Build bundled Java 21 runtime (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_path="apps/desktop/resources/jre"
+          rm -rf "$runtime_path"
+          "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output "$runtime_path"
+          "$runtime_path/bin/java" -version
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: npm install --no-audit --no-fund
