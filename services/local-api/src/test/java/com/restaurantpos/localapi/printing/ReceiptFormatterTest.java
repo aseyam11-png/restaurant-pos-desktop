@@ -41,9 +41,43 @@ class ReceiptFormatterTest {
         assertTrue(receipt.contains("#1042"));
         assertTrue(receipt.contains("Receipt Customer"));
         assertTrue(receipt.contains("Falafel plate"));
+        assertTrue(receipt.contains("20.00"));
         assertTrue(receipt.contains("19.35 SAR"));
+        assertFalse(receipt.contains("2 piece"));
+        assertFalse(receipt.contains("10.00"));
         assertFalse(receipt.contains("0591234567"));
         assertFalse(receipt.contains("productNumber"));
+    }
+
+    @Test
+    void kitchenTicketContainsPreparationQuantitiesButNeverFinancialAmounts() {
+        var document = new CustomerOrderDocument(
+            java.util.UUID.randomUUID(),
+            1042L,
+            "Kitchen Customer",
+            "DINE_IN",
+            OffsetDateTime.parse("2026-11-30T12:30:00Z"),
+            new BigDecimal("20.00"),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            new BigDecimal("20.00"),
+            "SAR",
+            List.of(new CustomerOrderLine(
+                "Falafel plate", "piece",
+                new BigDecimal("2"), new BigDecimal("10.00"), new BigDecimal("20.00")
+            ))
+        );
+
+        List<String> lines = ReceiptFormatter.kitchenTicket(document);
+        String ticket = String.join("\\n", lines);
+
+        assertTrue(ticket.contains("تذكرة المطبخ"));
+        assertTrue(ticket.contains("#1042"));
+        assertTrue(ticket.contains("Falafel plate"));
+        assertTrue(ticket.contains("2 piece"));
+        assertFalse(ticket.contains("10.00"));
+        assertFalse(ticket.contains("20.00"));
+        assertFalse(ticket.contains("SAR"));
     }
 
     @Test
