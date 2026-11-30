@@ -1,8 +1,10 @@
-# Phase 0 Engineering Audit — 2026-11-28
+# Phase 0 Engineering Audit — baseline 2026-11-28 (historical)
 
-## Executive result
+## Executive result (historical baseline)
 
-**Verdict: FOUNDATION-ONLY / NOT A RUNNABLE PRODUCT**
+**Baseline verdict on 2026-11-28: FOUNDATION-ONLY / NOT A RUNNABLE PRODUCT**
+
+This section records the state observed on 2026-11-28. It is not the status of the current branch. The repository subsequently gained an integrated desktop UI, local API, database migrations, tests, packaging workflows, and operational scripts.
 
 The repository README explicitly states that production desktop UI, local API, PostgreSQL schema, printer integration, sync, licensing, and installers are not implemented. The product requirements, architecture outline, quality gates, and roadmap are planning artifacts, not implementation evidence.
 
@@ -64,6 +66,46 @@ The README describes a proposed repository map (`apps/desktop`, `services/local-
 | Operations / deployment | COVERED | Deployment, backup, restore, signing and release requirements inspected; no installers. |
 | Abuse | COVERED | Threat boundaries and sensitive-data exposure constraints identified; no executable threat tests. |
 | Maintainability | COVERED | Proposed module boundaries and repository layout inspected; implementation quality cannot yet be assessed. |
+
+## Current branch review snapshot — 2026-11-30
+
+**Current verdict: INTEGRATED ENGINEERING BUILD / NOT A COMMERCIAL RELEASE.**
+
+The current feature branch contains a Tauri 2 desktop application, React/TypeScript screens, a Rust launcher, a Java 21 Spring Boot local API, PostgreSQL/Flyway migrations, business-flow integration tests, encrypted backup/restore scripts, and automated release gates. The following items are verified in repository code and workflow definitions; CI conclusions must always be checked against the exact head SHA rather than inferred from workflow existence.
+
+### Current evidence and known boundaries
+
+- Cashier, orders, payments, catalog, dining, delivery, purchasing, expenses, inventory, cash shifts, reports, printer settings, staff and store settings are wired to local API modules. That is not proof that all end-to-end user journeys or reports are complete.
+- Order/payment persistence includes transactions, idempotency, audit records, and product/price snapshots. PostgreSQL integration tests and a two-cashier concurrency test exist.
+- The desktop shell stores the database password in the OS credential vault and only accepts loopback PostgreSQL connections in this build.
+- Native packaging maps the API JAR and bundled Java runtime to stable Tauri resource paths. The launcher uses the same POS_LOCAL_TOKEN environment variable as Spring Boot configuration and retains a bounded local API log.
+- The current CI design separates frontend build, native platform packaging, local API integration/runtime smoke, encrypted backup/restore drill, and k6 workload.
+- PostgreSQL remains a manual prerequisite. The current setup uses one non-superuser DB identity for both Flyway and runtime; that account owns the database. This is a HIGH least-privilege gap, not an approved production role model.
+- The current DB binding is loopback-only. Multi-terminal LAN mode, device identities, and TLS between terminals and a host are not implemented.
+- Physical thermal-printer output has not been verified. The implementation submits jobs through the installed OS printer driver; spooler acceptance is not evidence of paper output.
+- Reports do not yet have complete PDF/Excel export, purchase/expense reconciliation, and defensible gross-profit accounting. Licensing does not yet have provisioned vendor keys, billing/renewal/revocation policy, or clock rollback controls.
+- CI artifacts are unsigned. Signing/notarization, update signing, upgrade/uninstall data-retention checks, target hardware performance, long soak, and real printer acceptance remain release gates.
+
+### Current ECC 14-lens assessment
+
+| Lens | Status | Current evidence / boundary |
+|---|---|---|
+| Requirements | COVERED | Product scope and implemented/non-implemented workflows are compared; some commercial/report requirements remain open. |
+| Correctness | COVERED | Order/payment flows, API validation and integration tests inspected; no final user acceptance evidence. |
+| Architecture | COVERED | Tauri → local API → PostgreSQL boundaries and process/resource packaging reviewed; DB role split remains debt. |
+| Scope | COVERED | Single-host, local-first boundary distinguished from unsupported LAN/multi-terminal mode. |
+| Security | COVERED | Loopback restriction, OS secret vault, local token, roles, CORS and credential exposure reviewed; separate DB identities remain HIGH. |
+| Data integrity / concurrency | COVERED | Transactional order/payment writes, idempotency, snapshots, cash ledger and multi-cashier tests inspected; LAN concurrency not implemented. |
+| Resilience / idempotency | COVERED | Retry keys, backup/restore drill, and print-job states reviewed; automatic database service recovery and production restore remain unverified. |
+| Performance | COVERED | k6 smoke and target latency gates defined; hosted-runner smoke is not target-hardware evidence. |
+| APIs / dependencies | COVERED | API controllers, DTO validation, Maven/Node/Rust build and packaging dependencies reviewed; dependency supply-chain review remains a release gate. |
+| Tests | COVERED | Unit/integration/concurrency tests and CI jobs inspected; full workflow results are tied to a specific CI head SHA. |
+| Compatibility / migrations | COVERED | Flyway sequence and Windows/macOS/Linux packaging paths reviewed; in-place upgrade/rollback testing remains open. |
+| Operations / deployment | COVERED | Setup, backup, restore, logs and unsigned installer workflows documented; PostgreSQL installer/lifecycle is manual. |
+| Abuse | COVERED | API token boundary, local user roles, account lockout and idempotency abuse cases reviewed; broad penetration testing is not done. |
+| Maintainability | COVERED | Feature modules, docs, CI separation and release evidence matrix reviewed; dependency locking and broader code quality automation can improve. |
+
+**Review limitation:** this snapshot records a focused engineering review of the current branch, not a formal independent agent review, a penetration test, or physical device acceptance.
 
 ## Architecture challenge before coding
 
