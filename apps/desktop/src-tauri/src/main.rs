@@ -37,6 +37,9 @@ struct DatabaseConfigFile {
     runtime_username: Option<String>,
     #[serde(default)]
     migrator_username: Option<String>,
+    // Versioned OS-vault entries make two-secret updates atomic from the config's point of view.
+    #[serde(default)]
+    credential_version: Option<String>,
     // Read-only compatibility field for pre-role-split database.json files.
     #[serde(default)]
     username: Option<String>,
@@ -213,6 +216,16 @@ fn database_password_entry(account: &str) -> Result<keyring::Entry, String> {
         .map_err(|error| format!("Could not access the operating-system credential vault: {error}"))
 }
 
+fn versioned_credential_account(role: &str, version: &str) -> String {
+    format!("postgresql-{role}-password-{version}")
+}
+
+fn delete_credential_if_present(account: &str) {
+    if let Ok(entry) = database_password_entry(account) {
+        let _ = entry.delete_credential();
+    }
+}
+
 fn persist_database_config(
     app: &AppHandle,
     config: &RuntimeDatabaseConfig,
@@ -221,53 +234,95 @@ fn persist_database_config(
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let file_path = directory.join("database.json");
     let temporary_path = directory.join("database.json.tmp");
+    let backup_path = directory.join("database.json.bak");
+
+    let previous_config = fs::read(&file_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<DatabaseConfigFile>(&bytes).ok());
+    let previous_version = previous_config
+        .as_ref()
+        .and_then(|previous| previous.credential_version.clone());
+
+    let credential_version = generate_local_token();
+    let runtime_account = versioned_credential_account("runtime", &credential_version);
+    let migrator_account = versioned_credential_account("migrator", &credential_version);
+
     let file_config = DatabaseConfigFile {
         host: config.host.clone(),
         port: config.port,
         database: config.database.clone(),
         runtime_username: Some(config.runtime_username.clone()),
         migrator_username: Some(config.migrator_username.clone()),
+        credential_version: Some(credential_version.clone()),
         username: None,
     };
     let bytes = serde_json::to_vec_pretty(&file_config).map_err(|error| error.to_string())?;
     fs::write(&temporary_path, bytes).map_err(|error| error.to_string())?;
 
-    let backup_path = directory.join("database.json.bak");
+    // Save both secrets under a new generation first. The active database.json
+    // continues to reference the old pair until both writes have succeeded.
+    let runtime_entry = database_password_entry(&runtime_account)?;
+    if let Err(error) = runtime_entry.set_password(&config.runtime_password) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("Could not store the runtime database password securely: {error}"));
+    }
+
+    let migrator_entry = match database_password_entry(&migrator_account) {
+        Ok(entry) => entry,
+        Err(error) => {
+            let _ = runtime_entry.delete_credential();
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error);
+        }
+    };
+    if let Err(error) = migrator_entry.set_password(&config.migrator_password) {
+        let _ = runtime_entry.delete_credential();
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("Could not store the migrator database password securely: {error}"));
+    }
+
+    // Swap the config only after both OS-vault writes have completed. If the
+    // filesystem swap fails, keep the old config and remove the unused new pair.
     if backup_path.exists() {
-        fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
+        fs::remove_file(&backup_path).map_err(|error| {
+            let _ = runtime_entry.delete_credential();
+            let _ = migrator_entry.delete_credential();
+            let _ = fs::remove_file(&temporary_path);
+            format!("Could not clear the previous database configuration backup: {error}")
+        })?;
     }
     let had_previous = file_path.exists();
     if had_previous {
-        fs::rename(&file_path, &backup_path).map_err(|error| error.to_string())?;
+        if let Err(error) = fs::rename(&file_path, &backup_path) {
+            let _ = runtime_entry.delete_credential();
+            let _ = migrator_entry.delete_credential();
+            let _ = fs::remove_file(&temporary_path);
+            return Err(format!("Could not stage the previous database configuration: {error}"));
+        }
     }
     if let Err(error) = fs::rename(&temporary_path, &file_path) {
         if had_previous {
             let _ = fs::rename(&backup_path, &file_path);
         }
-        return Err(error.to_string());
+        let _ = runtime_entry.delete_credential();
+        let _ = migrator_entry.delete_credential();
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("Could not activate the new database configuration: {error}"));
     }
 
-    let runtime_entry = database_password_entry("postgresql-runtime-password")?;
-    if let Err(error) = runtime_entry.set_password(&config.runtime_password) {
-        let _ = fs::remove_file(&file_path);
-        if had_previous {
-            let _ = fs::rename(&backup_path, &file_path);
-        }
-        return Err(format!("Could not store the runtime database password securely: {error}"));
+    // The new generation is active. Remove superseded OS-vault entries only
+    // after the file points to the new pair; cleanup failures do not invalidate
+    // the newly committed configuration.
+    if let Some(version) = previous_version {
+        delete_credential_if_present(&versioned_credential_account("runtime", &version));
+        delete_credential_if_present(&versioned_credential_account("migrator", &version));
+    } else if previous_config.is_some() {
+        // Prior builds used fixed account names before versioned credential pairs.
+        delete_credential_if_present("postgresql-runtime-password");
+        delete_credential_if_present("postgresql-migrator-password");
     }
 
-    let migrator_entry = database_password_entry("postgresql-migrator-password")?;
-    if let Err(error) = migrator_entry.set_password(&config.migrator_password) {
-        let _ = fs::remove_file(&file_path);
-        if had_previous {
-            let _ = fs::rename(&backup_path, &file_path);
-        }
-        return Err(format!("Could not store the migrator database password securely: {error}"));
-    }
-
-    if backup_path.exists() {
-        fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
-    }
+    let _ = fs::remove_file(&backup_path);
     Ok(())
 }
 
@@ -293,10 +348,22 @@ fn load_database_config(app: &AppHandle) -> Result<Option<RuntimeDatabaseConfig>
         return Ok(None);
     };
 
-    let runtime_password = database_password_entry("postgresql-runtime-password")?
+    let (runtime_account, migrator_account) = match file_config.credential_version.as_deref() {
+        Some(version) if !version.is_empty() && version.len() <= 128 => (
+            versioned_credential_account("runtime", version),
+            versioned_credential_account("migrator", version),
+        ),
+        Some(_) => return Err("The saved database credential version is invalid.".to_string()),
+        None => (
+            // Compatibility with role-split configurations produced before credential versioning.
+            "postgresql-runtime-password".to_string(),
+            "postgresql-migrator-password".to_string(),
+        ),
+    };
+    let runtime_password = database_password_entry(&runtime_account)?
         .get_password()
         .map_err(|error| format!("The runtime database password is unavailable in the OS credential vault: {error}"))?;
-    let migrator_password = database_password_entry("postgresql-migrator-password")?
+    let migrator_password = database_password_entry(&migrator_account)?
         .get_password()
         .map_err(|error| format!("The migrator database password is unavailable in the OS credential vault: {error}"))?;
 
