@@ -234,6 +234,16 @@ export interface PrinterTestResult {
   message: string;
 }
 
+export interface PrinterProfile {
+  printerName: string;
+  paperWidthMm: 58 | 80;
+}
+
+export interface PrinterSettings {
+  customerReceipt: PrinterProfile | null;
+  kitchenTicket: PrinterProfile | null;
+}
+
 export interface LicenseStatus {
   state: "UNCONFIGURED" | "VALID" | "EXPIRED" | "INVALID";
   licenseId: string | null;
@@ -448,6 +458,9 @@ export const authApi = {
 export const posApi = {
   licenseStatus: () => apiRequest<LicenseStatus>("GET", "/api/v1/license/status"),
   printers: () => apiRequest<LocalPrinter[]>("GET", "/api/v1/printing/printers"),
+  printerSettings: () => apiRequest<PrinterSettings>("GET", "/api/v1/printing/settings"),
+  updatePrinterSettings: (body: PrinterSettings) =>
+    apiRequest<PrinterSettings>("PUT", "/api/v1/printing/settings", body),
   testPrinter: (printerName: string, paperWidthMm: 58 | 80) =>
     apiRequest<PrinterTestResult>("POST", "/api/v1/printing/test", { printerName, paperWidthMm }),
   dispatchPrintJob: (id: string, printerName: string, paperWidthMm: 58 | 80) =>
