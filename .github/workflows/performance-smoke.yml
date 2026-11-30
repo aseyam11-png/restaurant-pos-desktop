@@ -17,11 +17,11 @@ on:
       vus:
         description: "Concurrent cashier virtual users"
         required: false
-        default: "10"
+        default: "20"
       duration:
         description: "Test duration"
         required: false
-        default: "60s"
+        default: "120s"
   schedule:
     - cron: "30 2 * * 1"
 
@@ -82,8 +82,8 @@ jobs:
         uses: grafana/setup-k6-action@v1
       - name: Run concurrent cashier load and idempotency smoke
         env:
-          K6_VUS: ${{ github.event.inputs.vus || '10' }}
-          K6_DURATION: ${{ github.event.inputs.duration || '60s' }}
+          K6_VUS: ${{ github.event.inputs.vus || '20' }}
+          K6_DURATION: ${{ github.event.inputs.duration || '120s' }}
         run: k6 run --summary-export=performance-summary.json performance/k6/pos-load.js
       - name: Upload performance evidence
         if: always()
