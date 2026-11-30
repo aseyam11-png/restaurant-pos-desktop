@@ -6,6 +6,8 @@
 
 Install a supported PostgreSQL server on the same computer. Ensure the service is running and listening on `127.0.0.1:5432` (or the selected local port). The desktop setup accepts only loopback addresses in this release; it must not send database credentials to a remote host over an unencrypted connection.
 
+The Windows/macOS desktop package includes the local API JAR and a bundled Java 21 runtime image. Customers do not need to install Java separately. PostgreSQL is still a separate prerequisite and is not bundled or installed by the POS installer.
+
 Install the PostgreSQL command-line tools (`psql`) and ensure they are available in PATH.
 
 ## 2. Create the application database and role
@@ -45,7 +47,7 @@ The Spring Boot local API starts and runs Flyway migrations. Login and first-own
 - **Authentication failed:** rerun the helper with the correct administrator credentials and set a new application-role password, then save the same password in the application setup screen.
 - **Database does not exist:** rerun the helper or verify the database name.
 - **Migration failure:** preserve the database and local API log. Do not delete `flyway_schema_history` or drop tables as a troubleshooting shortcut.
-- **Local API logs:** use the app log directory for the current OS account. The file is named `local-api.log`.
+- **Local API logs:** use the app log directory for the current OS account. The file is named `local-api.log`; when it exceeds 5 MiB, the previous log is retained as `local-api.log.1`.
 
 ## 5. Backup and restore
 
