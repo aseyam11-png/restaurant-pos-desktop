@@ -69,7 +69,7 @@ class ReceiptFormatterTest {
         );
 
         List<String> lines = ReceiptFormatter.kitchenTicket(document);
-        String ticket = String.join("\\n", lines);
+        String ticket = String.join("\n", lines);
 
         assertTrue(ticket.contains("تذكرة المطبخ"));
         assertTrue(ticket.contains("#1042"));
