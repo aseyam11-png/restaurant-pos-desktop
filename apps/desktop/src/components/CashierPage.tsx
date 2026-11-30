@@ -83,6 +83,7 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
   const [openingCash, setOpeningCash] = useState("0");
   const [printers, setPrinters] = useState<LocalPrinter[]>([]);
   const [printerName, setPrinterName] = useState("");
+  const [kitchenPrinterName, setKitchenPrinterName] = useState("");
   const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
   const [lastOrder, setLastOrder] = useState<OrderView | null>(null);
   const [pendingOrder, setPendingOrder] = useState<PendingOrder | null>(null);
@@ -127,7 +128,10 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
         if (!active) return;
         setPrinters(rows);
         const defaultRow = rows.find((row) => row.defaultPrinter) || rows[0];
-        if (defaultRow) setPrinterName(defaultRow.name);
+        if (defaultRow) {
+          setPrinterName((current) => current || defaultRow.name);
+          setKitchenPrinterName((current) => current || defaultRow.name);
+        }
       })
       .catch(() => {
         if (active) setPrinters([]);
@@ -346,7 +350,7 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
 
   const printInitialReceipt = async () => {
     if (!lastOrder || !printerName) {
-      setNotice({ kind: "error", message: "اختر طابعة من الإعدادات أولاً." });
+      setNotice({ kind: "error", message: "اختر طابعة فاتورة العميل أولاً." });
       return;
     }
     setBusy(true);
@@ -354,13 +358,14 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
       const jobs = await posApi.printJobs(100);
       const job: PrintJobView | undefined = jobs.find((item) =>
         item.orderId === lastOrder.id
+        && item.documentType === "CUSTOMER_ORDER"
         && !item.reprint
         && (item.status === "QUEUED" || item.status === "FAILED"),
       );
       if (!job) {
         setNotice({
           kind: "warning",
-          message: "لا توجد مهمة الفاتورة الأصلية قابلة للإرسال. استخدم إعادة الطباعة الصريحة من صفحة الطلبات.",
+          message: "لا توجد مهمة فاتورة العميل الأصلية قابلة للإرسال. استخدم إعادة الطباعة الصريحة من صفحة الطلبات.",
         });
         return;
       }
@@ -368,11 +373,46 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
       setNotice({
         kind: dispatched.status === "DISPATCHED" ? "success" : "error",
         message: dispatched.status === "DISPATCHED"
-          ? "قبل نظام تشغيل الطابعة مهمة الفاتورة. تحقق من خروج الورقة فعليًا؛ قبول المهمة لا يثبت الطباعة المادية."
-          : "تعذر إرسال الفاتورة إلى الطابعة: " + (dispatched.lastError || dispatched.status),
+          ? "قبل نظام تشغيل الطابعة مهمة فاتورة العميل. تحقق من خروج الورقة فعليًا؛ قبول المهمة لا يثبت الطباعة المادية."
+          : "تعذر إرسال فاتورة العميل إلى الطابعة: " + (dispatched.lastError || dispatched.status),
       });
     } catch (error) {
-      setNotice({ kind: "error", message: "تم حفظ الطلب، لكن تعذر إرسال الفاتورة: " + errorMessage(error) });
+      setNotice({ kind: "error", message: "تم حفظ الطلب، لكن تعذر إرسال فاتورة العميل: " + errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const printKitchenTicket = async () => {
+    if (!lastOrder || !kitchenPrinterName) {
+      setNotice({ kind: "error", message: "اختر طابعة تذكرة المطبخ أولاً." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const jobs = await posApi.printJobs(100);
+      const job: PrintJobView | undefined = jobs.find((item) =>
+        item.orderId === lastOrder.id
+        && item.documentType === "KITCHEN_TICKET"
+        && !item.reprint
+        && (item.status === "QUEUED" || item.status === "FAILED"),
+      );
+      if (!job) {
+        setNotice({
+          kind: "warning",
+          message: "لا توجد تذكرة مطبخ أصلية قابلة للإرسال. قد يكون الطلب أُلغي قبل الطباعة أو أُرسلت التذكرة سابقاً.",
+        });
+        return;
+      }
+      const dispatched = await posApi.dispatchPrintJob(job.id, kitchenPrinterName, paperWidth);
+      setNotice({
+        kind: dispatched.status === "DISPATCHED" ? "success" : "error",
+        message: dispatched.status === "DISPATCHED"
+          ? "قبل نظام تشغيل الطابعة تذكرة المطبخ. بدأ فريق المطبخ من نسخة الطلب الداخلية؛ قبول المهمة لا يثبت خروج الورقة."
+          : "تعذر إرسال تذكرة المطبخ: " + (dispatched.lastError || dispatched.status),
+      });
+    } catch (error) {
+      setNotice({ kind: "error", message: "الطلب محفوظ، لكن تعذر إرسال تذكرة المطبخ: " + errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -593,19 +633,26 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
             <p>{lastOrder.customerName} · {money(lastOrder.total, lastOrder.currency)} · {lastOrder.paymentStatus}</p>
           </div>
           <div className="saved-order-actions">
-            <label>الطابعة
-              <select value={printerName} onChange={(event) => setPrinterName(event.target.value)}>
+            <label>طابعة فاتورة العميل
+              <select value={printerName} onChange={(event) => setPrinterName(event.target.value)} disabled={busy}>
                 <option value="">اختر الطابعة</option>
                 {printers.map((printer) => <option key={printer.name} value={printer.name}>{printer.name}{printer.defaultPrinter ? " · افتراضية" : ""}</option>)}
               </select>
             </label>
+            <button className="primary-action compact" type="button" onClick={() => void printInitialReceipt()} disabled={busy || !printerName}>إرسال فاتورة العميل للطباعة</button>
+            <label>طابعة تذكرة المطبخ
+              <select value={kitchenPrinterName} onChange={(event) => setKitchenPrinterName(event.target.value)} disabled={busy}>
+                <option value="">اختر الطابعة</option>
+                {printers.map((printer) => <option key={printer.name} value={printer.name}>{printer.name}{printer.defaultPrinter ? " · افتراضية" : ""}</option>)}
+              </select>
+            </label>
+            <button className="secondary-action" type="button" onClick={() => void printKitchenTicket()} disabled={busy || !kitchenPrinterName}>إرسال تذكرة المطبخ للطباعة</button>
             <label>عرض الورق
-              <select value={paperWidth} onChange={(event) => setPaperWidth(Number(event.target.value) as 58 | 80)}>
+              <select value={paperWidth} onChange={(event) => setPaperWidth(Number(event.target.value) as 58 | 80)} disabled={busy}>
                 <option value={58}>58 مم</option>
                 <option value={80}>80 مم</option>
               </select>
             </label>
-            <button className="primary-action compact" type="button" onClick={() => void printInitialReceipt()} disabled={busy || !printerName}>إرسال الفاتورة للطباعة</button>
             <button className="secondary-action" type="button" onClick={() => { setLastOrder(null); setNotice(null); }}>طلب جديد</button>
           </div>
         </section>
