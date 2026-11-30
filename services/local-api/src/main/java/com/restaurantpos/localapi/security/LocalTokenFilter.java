@@ -141,6 +141,13 @@ public class LocalTokenFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/v1/inventory") && write) return true;
         if ("/api/v1/cash-shifts/movements".equals(path)) return true;
         if (path.matches("/api/v1/cash-shifts/[^/]+/close")) return true;
+        // Financially sensitive order actions must be authorized by the API,
+        // not merely hidden by the desktop navigation.
+        if (write && (
+            path.matches("/api/v1/orders/[^/]+/cancel")
+            || path.matches("/api/v1/orders/[^/]+/refund")
+            || path.matches("/api/v1/orders/[^/]+/payments/[^/]+/confirm")
+        )) return true;
         if (path.startsWith("/api/v1/delivery/riders") && write) return true;
         if (("/api/v1/dining/zones".equals(path) || "/api/v1/dining/tables".equals(path)) && write) return true;
         return false;

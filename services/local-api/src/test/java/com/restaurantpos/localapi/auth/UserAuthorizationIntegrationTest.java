@@ -83,8 +83,9 @@ class UserAuthorizationIntegrationTest {
 
     @Test
     void businessActorComesFromTheAuthenticatedSessionNotTheRequestBody() throws Exception {
-        auth.bootstrap(new BootstrapRequest(
-            "owner_" + UUID.randomUUID().toString().substring(0, 8),
+        String ownerName = "owner_" + UUID.randomUUID().toString().substring(0, 8);
+        var ownerSession = auth.bootstrap(new BootstrapRequest(
+            ownerName,
             "Trusted Owner",
             "A-Strong-Password-2026"
         ));
@@ -147,9 +148,32 @@ class UserAuthorizationIntegrationTest {
             orderId
         );
 
+        // The cashier may create orders and collect money, but cannot confirm an
+        // external transfer, cancel a sale, or issue a refund through direct API calls.
         mvc.perform(post("/api/v1/orders/" + orderId + "/payments/" + paymentId + "/confirm")
             .header("X-POS-Local-Token", "integration-test-token")
             .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new OrderDtos.ConfirmPaymentRequest("Forged Owner"))))
+            .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/orders/" + orderId + "/cancel")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new OrderDtos.CancelOrderRequest("Cashier attempted cancellation"))))
+            .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/orders/" + orderId + "/refund")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new OrderDtos.RefundOrderRequest("Cashier attempted refund", "Forged Owner"))))
+            .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/orders/" + orderId + "/payments/" + paymentId + "/confirm")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + ownerSession.accessToken())
             .contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(new OrderDtos.ConfirmPaymentRequest("Forged Owner"))))
             .andExpect(status().isOk());
@@ -164,8 +188,8 @@ class UserAuthorizationIntegrationTest {
             String.class,
             orderId
         );
-        assertEquals("Authenticated Cashier", confirmedBy);
-        assertEquals("Authenticated Cashier", paymentAuditActor);
+        assertEquals("Trusted Owner", confirmedBy);
+        assertEquals("Trusted Owner", paymentAuditActor);
         assertNotEquals("Forged Owner", confirmedBy);
     }
     @Test
