@@ -27,6 +27,8 @@ These are product requirements. Only features identified in the implementation s
 ## Current implementation
 
 - Local PostgreSQL connection setup; database password is stored in Windows Credential Manager or macOS Keychain.
+- Native installers package the Spring Boot API JAR and a self-contained Java 21 runtime image; a machine-wide Java installation is not required. PostgreSQL remains a separately installed prerequisite in this engineering build.
+- The local API writes to the OS application log directory with bounded rotation (`local-api.log`, plus one previous file); startup diagnostics are no longer discarded.
 - Spring Boot API with Flyway migrations, catalog, order lifecycle, payment ledger, inventory, cash shifts, purchasing, suppliers, expenses, delivery, dining tables, user sessions, roles, audit history, and store settings.
 - Order creation is transactional and idempotent. Product name/unit/price are snapshotted on the order.
 - The desktop cashier flow supports product/category browsing, search, cart quantity changes, cashier-entered prices, customer/order type, split-payment drafts, and saving orders.
