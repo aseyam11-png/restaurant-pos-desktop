@@ -25,7 +25,7 @@ chmod +x ./scripts/database/bootstrap-postgres.sh
 ./scripts/database/bootstrap-postgres.sh
 ```
 
-The helper prompts for the PostgreSQL administrator credential and two different application passwords. It creates or updates two non-superuser roles: `restaurant_pos_migrator` owns the database/schema and is used only by Flyway; `restaurant_pos_runtime` receives `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on existing and future application tables, plus sequence `USAGE`/`SELECT`. The runtime role has no database/schema ownership and no `CREATE`, `CREATEDB`, `CREATEROLE`, `SUPERUSER`, replication, or `BYPASSRLS` privilege.
+The helper prompts for the PostgreSQL administrator credential and two different application passwords. It creates or updates two non-superuser roles: `restaurant_pos_migrator` owns the database/schema and is used only by Flyway; `restaurant_pos_runtime` receives `SELECT`, `INSERT`, and `UPDATE` on existing and future application tables, plus sequence `USAGE`/`SELECT`. It receives no `DELETE` privilege, including on audit and migration history. The runtime role has no database/schema ownership and no `CREATE`, `CREATEDB`, `CREATEROLE`, `SUPERUSER`, replication, or `BYPASSRLS` privilege.
 
 For an existing installation, the helper transfers ownership of objects owned by the legacy `restaurant_pos` role to the migrator and disables login on that legacy role. Review the database owner and role names before running the helper on a non-test database; it changes PostgreSQL role credentials and ownership.
 
