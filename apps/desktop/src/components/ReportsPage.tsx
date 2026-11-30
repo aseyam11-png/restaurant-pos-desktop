@@ -44,7 +44,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         posApi.productSales(from, to, 20),
         posApi.paymentMethods(from, to),
         posApi.purchases(200),
-        posApi.expenses(from + "T00:00:00Z", to + "T23:59:59.999Z", 200),
+        posApi.expensesByRange(from + "T00:00:00Z", to + "T23:59:59.999Z", 200),
         posApi.cashShiftHistory(from, to, 200),
       ]);
       const inRangePurchases = purchaseRows.filter((row) => {

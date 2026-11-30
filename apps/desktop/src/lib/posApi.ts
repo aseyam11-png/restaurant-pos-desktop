@@ -559,7 +559,8 @@ export const posApi = {
     apiRequest<PurchaseView>("POST", "/api/v1/purchases", body, key),
   supplierPayment: (purchaseId: string, body: { amount: number; method: PaymentMethod; recordedBy: string }, key: string) =>
     apiRequest<unknown>("POST", `/api/v1/purchases/${encodeURIComponent(purchaseId)}/payments`, body, key),
-  expenses: (from?: string, to?: string, limit = 200) => {
+  expenses: (limit = 100) => apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?limit=${limit}`),
+  expensesByRange: (from?: string, to?: string, limit = 200) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
