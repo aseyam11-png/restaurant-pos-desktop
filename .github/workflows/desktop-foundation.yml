@@ -6,6 +6,7 @@ on:
     paths:
       - "apps/desktop/**"
       - "services/local-api/**"
+      - "scripts/desktop/**"
       - ".github/workflows/desktop-foundation.yml"
   pull_request:
     paths:
@@ -100,6 +101,8 @@ jobs:
           rm -rf "$runtime_path"
           "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output "$runtime_path"
           "$runtime_path/bin/java" -version
+      - name: Validate bundled runtime resources
+        run: node scripts/desktop/verify-runtime-resources.mjs
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: npm install --no-audit --no-fund
