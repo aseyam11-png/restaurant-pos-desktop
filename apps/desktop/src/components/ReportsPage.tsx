@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseView, type SalesSummary, type Supplier } from "../lib/posApi";
+import * as XLSX from "xlsx";
+import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseReportRow, type SalesSummary, type Supplier } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
 
@@ -9,15 +10,6 @@ function money(value: number, currency: string) {
   } catch {
     return (value || 0).toFixed(2) + " " + currency;
   }
-}
-
-function localDateKey(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return year + "-" + month + "-" + day;
 }
 
 function localDateBoundary(value: string, endOfDay: boolean) {
@@ -39,7 +31,7 @@ export function ReportsPage({ enabled, currency }: Props) {
   const [summary, setSummary] = useState<SalesSummary | null>(null);
   const [products, setProducts] = useState<ProductSalesRow[]>([]); 
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodSummary[]>([]);
-  const [purchases, setPurchases] = useState<PurchaseView[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseReportRow[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [expenses, setExpenses] = useState<ExpenseView[]>([]);
   const [shifts, setShifts] = useState<CashShiftReportRow[]>([]);
@@ -56,25 +48,21 @@ export function ReportsPage({ enabled, currency }: Props) {
     try {
       const [summaryResult, productRows, methodRows, purchaseRows, supplierRows, expenseRows, shiftRows] = await Promise.all([
         posApi.salesSummary(from, to),
-        posApi.productSales(from, to, 20),
+        posApi.productSales(from, to, 200),
         posApi.paymentMethods(from, to),
-        posApi.purchases(200),
+        posApi.purchaseReport(from, to, 5000),
         posApi.suppliers(),
         posApi.expensesByRange(
           localDateBoundary(from, false),
           localDateBoundary(to, true),
-          200,
+          5000,
         ),
-        posApi.cashShiftHistory(from, to, 200),
+        posApi.cashShiftHistory(from, to, 5000),
       ]);
-      const inRangePurchases = purchaseRows.filter((row) => {
-        const date = localDateKey(row.purchasedAt);
-        return date >= from && date <= to;
-      });
       setSummary(summaryResult);
       setProducts(productRows);
       setPaymentMethods(methodRows);
-      setPurchases(inRangePurchases);
+      setPurchases(purchaseRows);
       setSuppliers(supplierRows);
       setExpenses(expenseRows);
       setShifts(shiftRows);
@@ -89,6 +77,96 @@ export function ReportsPage({ enabled, currency }: Props) {
     if (enabled) void refresh();
   }, [enabled]);
 
+  const exportExcel = () => {
+    if (!summary) return;
+    try {
+      const workbook = XLSX.utils.book_new();
+      const appendSheet = (name: string, rows: (string | number | null)[][], widths: number[]) => {
+        const sheet = XLSX.utils.aoa_to_sheet(rows);
+        sheet["!cols"] = widths.map((wch) => ({ wch }));
+        XLSX.utils.book_append_sheet(workbook, sheet, name);
+      };
+
+      appendSheet("ملخص", [
+        ["تقرير Restaurant POS"],
+        ["من", summary.from],
+        ["إلى", summary.to],
+        ["المنطقة الزمنية", summary.reportingTimeZone],
+        [],
+        ["المؤشر", "القيمة", "الوحدة"],
+        ["عدد الطلبات غير الملغاة", summary.orders, "طلب"],
+        ["الطلبات الملغاة", summary.cancelledOrders, "طلب"],
+        ["قيمة الطلبات غير الملغاة", summary.orderValue, currency],
+        ["التحصيلات المؤكدة", summary.confirmedCollections, currency],
+        ["دفعات بانتظار التأكيد", summary.pendingConfirmations, currency],
+        ["المبالغ المستردة", summary.refundedAmount, currency],
+        ["إجمالي المصروفات المدرجة", expenses.reduce((sum, row) => sum + row.amount, 0), currency],
+        ["عدد المشتريات المدرجة", purchases.length, "عملية"],
+        ["عدد المصروفات المدرجة", expenses.length, "عملية"],
+        ["عدد الورديات المدرجة", shifts.length, "وردية"],
+      ], [34, 24, 16]);
+
+      appendSheet("المدفوعات", [
+        ["طريقة الدفع", "عدد الدفعات", "مؤكد", "بانتظار التأكيد", "مسترد", "العملة"],
+        ...paymentMethods.map((row) => [
+          row.method, row.paymentCount, row.confirmedAmount, row.pendingAmount, row.refundedAmount, currency,
+        ]),
+      ], [22, 18, 18, 22, 18, 12]);
+
+      appendSheet("المنتجات", [
+        ["رقم المنتج", "اسم المنتج", "الكمية المباعة", "قيمة السطور", "معرّف المنتج"],
+        ...products.map((row) => [
+          row.productNumber, row.productName, row.quantitySold, row.grossValue, row.productId,
+        ]),
+      ], [16, 36, 18, 18, 38]);
+
+      const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
+      appendSheet("المشتريات", [
+        ["رقم الشراء", "المورد", "الحالة", "حالة الدفع", "الإجمالي", "المدفوع", "المتبقي", "العملة", "تاريخ الشراء", "المسجل بواسطة"],
+        ...purchases.map((row) => [
+          row.purchaseNumber,
+          row.supplierId ? supplierNames.get(row.supplierId) || "غير معروف" : "بدون مورد",
+          row.status,
+          row.paymentStatus,
+          row.total,
+          row.paidAmount,
+          row.dueAmount,
+          row.currency,
+          row.purchasedAt,
+          row.createdBy,
+        ]),
+      ], [16, 28, 14, 18, 16, 16, 16, 12, 24, 22]);
+
+      appendSheet("المصروفات", [
+        ["التصنيف", "الوصف", "التاريخ", "طريقة الدفع", "المبلغ", "العملة", "المسجل بواسطة"],
+        ...expenses.map((row) => [
+          row.category, row.description, row.incurredAt, row.paymentMethod, row.amount, row.currency, row.createdBy,
+        ]),
+      ], [22, 40, 24, 18, 16, 12, 22]);
+
+      appendSheet("الورديات", [
+        ["رقم الوردية", "الحالة", "العملة", "وقت الفتح", "وقت الإغلاق", "الرصيد الافتتاحي", "المتوقع", "المعدود", "الفرق"],
+        ...shifts.map((row) => [
+          row.shiftNumber,
+          row.status,
+          row.currency,
+          row.openedAt,
+          row.closedAt || "",
+          row.openingCash,
+          row.expectedCash,
+          row.countedCash,
+          row.variance,
+        ]),
+      ], [16, 14, 12, 24, 24, 20, 18, 18, 16]);
+
+      const fileName = "restaurant-pos-report_" + summary.from + "_to_" + summary.to + ".xlsx";
+      XLSX.writeFile(workbook, fileName, { bookType: "xlsx", compression: true });
+      setNotice("تم إنشاء ملف Excel من بيانات التقرير المحمّلة.");
+    } catch (error) {
+      setNotice("تعذر إنشاء ملف Excel: " + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+
   return (
     <section className="page-panel operations-panel">
       <div className="panel-heading">
@@ -97,6 +175,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <label>من <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
           <label>إلى <input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
           <button className="secondary-action" type="button" onClick={() => void refresh()} disabled={!enabled || busy}>{busy ? "جارٍ التحميل…" : "تطبيق الفترة"}</button>
+          <button className="primary-action compact" type="button" onClick={exportExcel} disabled={!summary || busy}>تصدير Excel (.xlsx)</button>
         </div>
       </div>
       {notice && <div className="inline-notice error" role="alert">{notice}</div>}
@@ -129,7 +208,7 @@ export function ReportsPage({ enabled, currency }: Props) {
             {!paymentMethods.length && <p className="empty-table">لا توجد دفعات خلال الفترة.</p>}
           </div>
 
-          <div className="panel-subheading"><h3>المشتريات والموردون</h3><span>آخر 200 عملية مشتريات ضمن الفترة</span></div>
+          <div className="panel-subheading"><h3>المشتريات والموردون</h3><span>{purchases.length} عملية خلال الفترة</span></div>
           <div className="table-scroll">
             <table><thead><tr><th>رقم الشراء</th><th>المورد</th><th>التاريخ</th><th>الحالة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead>
               <tbody>
@@ -187,7 +266,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         </>
       )}
       <div className="report-export-note">
-        تصدير PDF وExcel غير متاح بعد؛ لم أضع أزرارًا شكلية لا تنتج ملفات. يلزم تنفيذ تصدير موثوق في الخادم والاختبار قبل اعتماد هذه الوظيفة.
+        تم توفير تصدير Excel متعدد الأوراق (ملخص، مدفوعات، منتجات، مشتريات، مصروفات، وورديات). كل استعلام قائمة محدود حاليًا بـ5000 سجل، وقائمة المنتجات بأعلى 200 منتج. تصدير PDF المباشر لم يُنفّذ بعد. التقرير لا يحسب صافي الربح أو تكلفة البضاعة المباعة.
       </div>
     </section>
   );
