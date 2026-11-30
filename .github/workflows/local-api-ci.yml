@@ -101,6 +101,11 @@ jobs:
           java-version: "21"
           cache: maven
       - name: Verify migrations, tests and package
+        env:
+          # Integration tests own and remove isolated fixtures. Run those tests
+          # as the migrator role; the real packaged API smoke below uses runtime.
+          POS_DB_USERNAME: restaurant_pos_migrator
+          POS_DB_PASSWORD: ci-migrator-password
         run: mvn --batch-mode --no-transfer-progress -f services/local-api/pom.xml verify
       - name: Verify runtime role has DML access but no DDL access
         shell: bash
