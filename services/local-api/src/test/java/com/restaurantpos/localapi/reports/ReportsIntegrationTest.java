@@ -2,11 +2,10 @@ package com.restaurantpos.localapi.reports;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
-import tools.jackson.databind.ObjectMapper;
 import com.restaurantpos.localapi.auth.AuthDtos.BootstrapRequest;
 import com.restaurantpos.localapi.auth.AuthService;
 import com.restaurantpos.localapi.catalog.CatalogDtos.CreateCategoryRequest;
@@ -34,7 +33,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class ReportsIntegrationTest {
     @Autowired private MockMvc mvc;
-    @Autowired private ObjectMapper mapper;
     @Autowired private AuthService auth;
     @Autowired private CatalogService catalog;
     @Autowired private CashShiftService cashShifts;
@@ -63,7 +61,7 @@ class ReportsIntegrationTest {
             List.of(new OrderDtos.PaymentRequest(OrderDtos.PaymentMethod.CASH, new BigDecimal("12.50"), null))
         ));
 
-        String date = LocalDate.now(ZoneOffset.UTC).toString();
+        String date = LocalDate.now(ZoneId.systemDefault()).toString();
         mvc.perform(get("/api/v1/reports/sales/payment-methods")
             .param("from", date)
             .param("to", date)
@@ -84,7 +82,7 @@ class ReportsIntegrationTest {
             "A-Strong-Password-2026"
         ));
         cashShifts.open(new OpenShiftRequest(new BigDecimal("50.00"), "Ignored request actor"));
-        String date = LocalDate.now(ZoneOffset.UTC).toString();
+        String date = LocalDate.now(ZoneId.systemDefault()).toString();
 
         mvc.perform(get("/api/v1/reports/cash-shifts")
             .param("from", date)
