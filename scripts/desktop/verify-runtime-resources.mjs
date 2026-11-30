@@ -5,6 +5,16 @@ const root = process.cwd();
 const configPath = join(root, "apps/desktop/src-tauri/tauri.conf.json");
 const config = JSON.parse(readFileSync(configPath, "utf8"));
 const resources = config.bundle?.resources;
+const rustLauncher = readFileSync(join(root, "apps/desktop/src-tauri/src/main.rs"), "utf8");
+const apiConfig = readFileSync(join(root, "services/local-api/src/main/resources/application.yml"), "utf8");
+
+if (!rustLauncher.includes('.env("POS_LOCAL_TOKEN", token)')) {
+  throw new Error("Tauri must pass the local API token using the POS_LOCAL_TOKEN environment variable.");
+}
+if (!apiConfig.includes("${POS_LOCAL_TOKEN:}")) {
+  throw new Error("Spring Boot must resolve the local API token from POS_LOCAL_TOKEN.");
+}
+
 
 if (!resources || Array.isArray(resources)) {
   throw new Error("Tauri bundle.resources must map source paths to stable resource destinations.");
