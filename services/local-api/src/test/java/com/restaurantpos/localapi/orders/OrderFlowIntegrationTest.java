@@ -80,6 +80,55 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void newOrderQueuesCustomerAndKitchenTicketsAndCancelsOnlyUndispatchedJobs() {
+        var category = catalog.createCategory(new CreateCategoryRequest("Print-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Kitchen test item", "piece", PricingMode.FIXED,
+            new BigDecimal("8.00"), false
+        ));
+        OrderView order = orders.createOrder("print-flow-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Print customer", OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+        ));
+
+        Long customerJobs = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM print_jobs WHERE order_id = ? AND document_type = 'CUSTOMER_ORDER' AND status = 'QUEUED'",
+            Long.class, order.id()
+        );
+        Long kitchenJobs = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM print_jobs WHERE order_id = ? AND document_type = 'KITCHEN_TICKET' AND status = 'QUEUED'",
+            Long.class, order.id()
+        );
+        assertEquals(1L, customerJobs);
+        assertEquals(1L, kitchenJobs);
+
+        jdbc.update("""
+            UPDATE print_jobs SET status = 'DISPATCHED'
+            WHERE order_id = ? AND document_type = 'CUSTOMER_ORDER'
+            """, order.id());
+        OrderView cancelled = orders.cancelOrder(order.id(), "Cancelled after customer ticket dispatch");
+        assertEquals(PreparationStatus.CANCELLED, cancelled.preparationStatus());
+
+        String customerStatus = jdbc.queryForObject(
+            "SELECT status FROM print_jobs WHERE order_id = ? AND document_type = 'CUSTOMER_ORDER'",
+            String.class, order.id()
+        );
+        String kitchenStatus = jdbc.queryForObject(
+            "SELECT status FROM print_jobs WHERE order_id = ? AND document_type = 'KITCHEN_TICKET'",
+            String.class, order.id()
+        );
+        assertEquals("DISPATCHED", customerStatus);
+        assertEquals("CANCELLED", kitchenStatus);
+
+        Long cancellationEvents = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM audit_events WHERE aggregate_id = ? AND event_type = 'ORDER_CANCELLED'",
+            Long.class, order.id()
+        );
+        assertEquals(1L, cancellationEvents);
+    }
+
+    @Test
     void preparationTransitionsAreOrderedAndAudited() {
         var category = catalog.createCategory(new CreateCategoryRequest("Flow-" + UUID.randomUUID(), 0));
         var product = catalog.createProduct(new CreateProductRequest(
