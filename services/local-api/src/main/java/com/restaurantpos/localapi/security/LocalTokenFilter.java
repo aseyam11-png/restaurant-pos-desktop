@@ -4,6 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
+import com.restaurantpos.localapi.auth.AuthDtos.CurrentUser;
+import com.restaurantpos.localapi.auth.AuthService;
+import com.restaurantpos.localapi.auth.CurrentActor;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -17,9 +21,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 public class LocalTokenFilter extends OncePerRequestFilter {
     private final String configuredToken;
+    private final AuthService authService;
 
-    public LocalTokenFilter(@Value("${pos.security.local-token:}") String configuredToken) {
+    public LocalTokenFilter(
+        @Value("${pos.security.local-token:}") String configuredToken,
+        AuthService authService
+    ) {
         this.configuredToken = configuredToken == null ? "" : configuredToken.trim();
+        this.authService = authService;
     }
 
     @Override
@@ -37,8 +46,8 @@ public class LocalTokenFilter extends OncePerRequestFilter {
         FilterChain filterChain
     ) throws ServletException, IOException {
         if (configuredToken.isBlank()) {
-            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-            writeError(response, "LOCAL_API_NOT_CONFIGURED", "Local API access token is not configured.");
+            writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                "LOCAL_API_NOT_CONFIGURED", "Local API access token is not configured.");
             return;
         }
 
@@ -47,30 +56,99 @@ public class LocalTokenFilter extends OncePerRequestFilter {
             configuredToken.getBytes(StandardCharsets.UTF_8),
             supplied.getBytes(StandardCharsets.UTF_8)
         )) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            writeError(response, "UNAUTHORIZED", "A valid local API token is required.");
+            writeError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                "LOCAL_API_UNAUTHORIZED", "A valid local API token is required.");
             return;
         }
-        filterChain.doFilter(request, response);
+
+        String path = request.getRequestURI();
+        if (isPublicAuthenticationEndpoint(request.getMethod(), path)) {
+            CurrentActor.clear();
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        String rawToken = bearerToken(request.getHeader("Authorization"));
+        CurrentUser user = authService.authenticate(rawToken);
+        if (user == null) {
+            writeError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                "AUTHENTICATION_REQUIRED", "A valid local user session is required.");
+            return;
+        }
+
+        if (user.mustChangePassword() && !allowedDuringForcedPasswordChange(path)) {
+            writeError(response, HttpServletResponse.SC_FORBIDDEN,
+                "PASSWORD_CHANGE_REQUIRED", "Change the temporary password before using the application.");
+            return;
+        }
+
+        if ("CASHIER".equals(user.role()) && requiresManager(path, request.getMethod())) {
+            writeError(response, HttpServletResponse.SC_FORBIDDEN,
+                "INSUFFICIENT_ROLE", "This operation requires an owner or manager account.");
+            return;
+        }
+
+        CurrentActor.clear();
+        CurrentActor.set(user);
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            CurrentActor.clear();
+        }
     }
 
-    private static void writeError(HttpServletResponse response, String code, String message) throws IOException {
+    private static boolean isPublicAuthenticationEndpoint(String method, String path) {
+        return ("GET".equalsIgnoreCase(method) && "/api/v1/auth/setup-status".equals(path))
+            || ("POST".equalsIgnoreCase(method) && (
+                "/api/v1/auth/bootstrap".equals(path) || "/api/v1/auth/login".equals(path)
+            ));
+    }
+
+    private static boolean allowedDuringForcedPasswordChange(String path) {
+        return "/api/v1/auth/me".equals(path)
+            || "/api/v1/auth/change-password".equals(path)
+            || "/api/v1/auth/logout".equals(path);
+    }
+
+    private static String bearerToken(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) return null;
+        return authorization.substring(7).trim();
+    }
+
+    private static boolean requiresManager(String path, String method) {
+        boolean write = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
+        if (path.equals("/api/v1/users") || path.startsWith("/api/v1/users/")) return true;
+        if (path.startsWith("/api/v1/purchases")
+            || path.startsWith("/api/v1/settings")
+            || path.startsWith("/api/v1/expenses")
+            || path.startsWith("/api/v1/reports")
+            || path.startsWith("/api/v1/suppliers")) return true;
+        if (path.startsWith("/api/v1/inventory") && write) return true;
+        if ("/api/v1/cash-shifts/movements".equals(path)) return true;
+        if (path.matches("/api/v1/cash-shifts/[^/]+/close")) return true;
+        if (path.startsWith("/api/v1/delivery/riders") && write) return true;
+        if (("/api/v1/dining/zones".equals(path) || "/api/v1/dining/tables".equals(path)) && write) return true;
+        return false;
+    }
+
+    private static void writeError(
+        HttpServletResponse response, int status, String code, String message
+    ) throws IOException {
+        response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setHeader("Cache-Control", "no-store");
-        String title = response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED
-            ? "Unauthorized"
-            : "Service unavailable";
-        String body = "{\"type\":\"about:blank\",\"title\":"
-            + jsonString(title)
-            + ",\"status\":"
-            + response.getStatus()
-            + ",\"code\":"
-            + jsonString(code)
-            + ",\"detail\":"
-            + jsonString(message)
-            + "}";
-        response.getWriter().write(body);
+        String title = switch (status) {
+            case HttpServletResponse.SC_FORBIDDEN -> "Forbidden";
+            case HttpServletResponse.SC_SERVICE_UNAVAILABLE -> "Service unavailable";
+            default -> "Unauthorized";
+        };
+        response.getWriter().write(
+            "{\"type\":\"about:blank\",\"title\":\"" + jsonString(title)
+                + "\",\"status\":" + status
+                + ",\"code\":\"" + jsonString(code)
+                + "\",\"detail\":\"" + jsonString(message) + "\"}"
+        );
     }
 
     private static String jsonString(String value) {
@@ -95,7 +173,6 @@ public class LocalTokenFilter extends OncePerRequestFilter {
                 }
             }
         }
-        escaped.append('"');
-        return escaped.toString();
+        return escaped.append('"').toString();
     }
 }
