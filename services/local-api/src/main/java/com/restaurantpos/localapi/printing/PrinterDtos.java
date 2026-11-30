@@ -26,4 +26,19 @@ public final class PrinterDtos {
         String status,
         String message
     ) {}
+
+    public record PrinterProfile(
+        @NotBlank @Pattern(regexp = ".{1,240}") String printerName,
+        @NotNull Integer paperWidthMm
+    ) {}
+
+    public record PrinterSettingsView(
+        PrinterProfile customerReceipt,
+        PrinterProfile kitchenTicket
+    ) {}
+
+    public record UpdatePrinterSettingsRequest(
+        @NotNull @jakarta.validation.Valid PrinterProfile customerReceipt,
+        @NotNull @jakarta.validation.Valid PrinterProfile kitchenTicket
+    ) {}
 }
