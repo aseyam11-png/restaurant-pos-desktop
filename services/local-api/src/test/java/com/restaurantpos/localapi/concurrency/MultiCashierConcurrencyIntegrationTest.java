@@ -1,10 +1,8 @@
 package com.restaurantpos.localapi.concurrency;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -133,8 +131,12 @@ class MultiCashierConcurrencyIntegrationTest {
         } finally {
             pool.shutdownNow();
             pool.awaitTermination(5, TimeUnit.SECONDS);
+            // This test is intentionally not transactional because worker threads
+            // use independent transactions. Remove its fixture users explicitly so
+            // later first-run bootstrap tests always start from an empty auth table.
             for (UUID userId : userIds) {
-                try { auth.deactivateStaff(userId); } catch (RuntimeException ignored) { }
+                jdbc.update("DELETE FROM user_sessions WHERE user_id = ?", userId);
+                jdbc.update("DELETE FROM local_users WHERE id = ?", userId);
             }
         }
     }
