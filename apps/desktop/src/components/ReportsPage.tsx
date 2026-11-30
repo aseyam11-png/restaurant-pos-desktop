@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseView, type SalesSummary } from "../lib/posApi";
+import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseView, type SalesSummary, type Supplier } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
 
@@ -26,6 +26,7 @@ export function ReportsPage({ enabled, currency }: Props) {
   const [products, setProducts] = useState<ProductSalesRow[]>([]); 
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodSummary[]>([]);
   const [purchases, setPurchases] = useState<PurchaseView[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [expenses, setExpenses] = useState<ExpenseView[]>([]);
   const [shifts, setShifts] = useState<CashShiftReportRow[]>([]);
   const [busy, setBusy] = useState(false);
@@ -39,11 +40,12 @@ export function ReportsPage({ enabled, currency }: Props) {
     setBusy(true);
     setNotice("");
     try {
-      const [summaryResult, productRows, methodRows, purchaseRows, expenseRows, shiftRows] = await Promise.all([
+      const [summaryResult, productRows, methodRows, purchaseRows, supplierRows, expenseRows, shiftRows] = await Promise.all([
         posApi.salesSummary(from, to),
         posApi.productSales(from, to, 20),
         posApi.paymentMethods(from, to),
         posApi.purchases(200),
+        posApi.suppliers(),
         posApi.expensesByRange(from + "T00:00:00Z", to + "T23:59:59.999Z", 200),
         posApi.cashShiftHistory(from, to, 200),
       ]);
@@ -55,6 +57,7 @@ export function ReportsPage({ enabled, currency }: Props) {
       setProducts(productRows);
       setPaymentMethods(methodRows);
       setPurchases(inRangePurchases);
+      setSuppliers(supplierRows);
       setExpenses(expenseRows);
       setShifts(shiftRows);
     } catch (error) {
@@ -113,7 +116,7 @@ export function ReportsPage({ enabled, currency }: Props) {
             <table><thead><tr><th>رقم الشراء</th><th>المورد</th><th>التاريخ</th><th>الحالة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead>
               <tbody>
                 {purchases.map((purchase) => <tr key={purchase.id}>
-                  <td>#{purchase.purchaseNumber}</td><td>{purchase.supplierId || "—"}</td><td>{new Date(purchase.purchasedAt).toLocaleDateString("ar-PS")}</td><td>{purchase.paymentStatus}</td><td>{money(purchase.total, purchase.currency)}</td><td>{money(purchase.paidAmount, purchase.currency)}</td><td>{money(purchase.dueAmount, purchase.currency)}</td>
+                  <td>#{purchase.purchaseNumber}</td><td>{suppliers.find((supplier) => supplier.id === purchase.supplierId)?.name || "—"}</td><td>{new Date(purchase.purchasedAt).toLocaleDateString("ar-PS")}</td><td>{purchase.paymentStatus}</td><td>{money(purchase.total, purchase.currency)}</td><td>{money(purchase.paidAmount, purchase.currency)}</td><td>{money(purchase.dueAmount, purchase.currency)}</td>
                 </tr>)}
                 {!purchases.length && <tr><td colSpan={7} className="empty-table">لا توجد مشتريات ضمن النطاق المعروض.</td></tr>}
               </tbody></table>

@@ -189,14 +189,17 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
       setNotice({ kind: "error", message: "أدخل سبب الاسترداد أولاً." });
       return;
     }
-    if (!window.confirm("سيتم استرداد جميع الدفعات المؤكدة لهذا الطلب، وليس جزءًا منها. هل تريد المتابعة؟")) return;
+    if (!window.confirm("سيسجل النظام عكس جميع الدفعات المؤكدة لهذا الطلب، وليس جزءًا منها. سيتم تسجيل حركة صرف للنقد إن وُجدت، لكن لن ينفّذ النظام حوالة محفظة أو استرداد بطاقة خارجياً. هل تأكدت من تنفيذ/ترتيب الاسترداد الفعلي؟")) return;
     setBusy(true);
     setNotice(null);
     try {
       const updated = await posApi.refundOrder(selectedOrder.id, refundReason.trim(), actorName);
       updateSelected(updated);
       setRefundReason("");
-      setNotice({ kind: "success", message: "تم تسجيل الاسترداد الكامل للدفعات المؤكدة." });
+      setNotice({
+        kind: "warning",
+        message: "سُجل عكس الدفعات المؤكدة وحركة النقد عند انطباقها. أي رد لمحفظة أو بطاقة يجب تنفيذه والتحقق منه خارج النظام.",
+      });
     } catch (error) {
       setNotice({ kind: "error", message: "تعذر الاسترداد: " + errorMessage(error) });
     } finally {
@@ -461,7 +464,8 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                     <label>سبب الاسترداد الكامل
                       <input value={refundReason} onChange={(event) => setRefundReason(event.target.value)} maxLength={240} placeholder="سبب واضح يُحفظ في سجل التدقيق" disabled={busy} />
                     </label>
-                    <button className="danger-action" type="button" onClick={() => void refund()} disabled={busy || !refundReason.trim()}>استرداد جميع الدفعات المؤكدة</button>
+                    <p className="form-hint">هذا الإجراء يسجل عكس الدفعات داخل النظام فقط. رد المحفظة أو البطاقة يتم خارج البرنامج، ويجب التحقق منه قبل التأكيد.</p>
+                    <button className="danger-action" type="button" onClick={() => void refund()} disabled={busy || !refundReason.trim()}>تسجيل عكس جميع الدفعات</button>
                   </div>
                 )}
                 {canManage && canCancel && (

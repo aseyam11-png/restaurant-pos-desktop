@@ -272,7 +272,8 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
           : {}),
       })),
       discountAmount: 0,
-      taxAmount: tax,
+      // Tax is server-authoritative; the UI preview must not submit a client-calculated amount.
+      taxAmount: 0,
       currency,
       payments: paymentRows,
     };
