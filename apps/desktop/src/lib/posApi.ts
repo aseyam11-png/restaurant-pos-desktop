@@ -165,6 +165,29 @@ export interface StoreSettings {
   receiptFooter: string;
 }
 
+export interface LocalPrinter {
+  name: string;
+  defaultPrinter: boolean;
+}
+
+export interface PrinterTestResult {
+  acceptedByOperatingSystem: boolean;
+  printerName: string;
+  paperWidthMm: number;
+  status: "DISPATCHED" | "FAILED";
+  message: string;
+}
+
+export interface LicenseStatus {
+  state: "UNCONFIGURED" | "VALID" | "EXPIRED" | "INVALID";
+  licenseId: string | null;
+  customerName: string | null;
+  plan: string | null;
+  expiresAt: string | null;
+  features: string[];
+  message: string;
+}
+
 export interface UpdateStoreSettings {
   currency: string;
   taxRatePercent: number;
@@ -362,6 +385,12 @@ export const authApi = {
 };
 
 export const posApi = {
+  licenseStatus: () => apiRequest<LicenseStatus>("GET", "/api/v1/license/status"),
+  printers: () => apiRequest<LocalPrinter[]>("GET", "/api/v1/printing/printers"),
+  testPrinter: (printerName: string, paperWidthMm: 58 | 80) =>
+    apiRequest<PrinterTestResult>("POST", "/api/v1/printing/test", { printerName, paperWidthMm }),
+  dispatchPrintJob: (id: string, printerName: string, paperWidthMm: 58 | 80) =>
+    apiRequest<unknown>("POST", `/api/v1/printing/jobs/${encodeURIComponent(id)}/dispatch`, { printerName, paperWidthMm }),
   storeSettings: () => apiRequest<StoreSettings>("GET", "/api/v1/settings/store"),
   updateStoreSettings: (body: UpdateStoreSettings) =>
     apiRequest<StoreSettings>("PUT", "/api/v1/settings/store", body),
