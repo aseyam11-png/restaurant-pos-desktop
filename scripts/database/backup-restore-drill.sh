@@ -28,14 +28,14 @@ trap cleanup EXIT
 psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname="$source_db" \
   --command="CREATE TABLE public.$probe_table (id INTEGER PRIMARY KEY, payload TEXT NOT NULL); INSERT INTO public.$probe_table(id,payload) VALUES (1,'$payload');"
 
-backup_output="$(bash scripts/database/backup-postgres.sh "$backup_dir")"
+backup_output="$(POS_ALLOW_LEGACY_PLAINTEXT_BACKUP=YES_I_ACCEPT_LOCAL_TEST_ONLY bash scripts/database/backup-postgres.sh "$backup_dir" 2>/dev/null)"
 archive="$(printf '%s\n' "$backup_output" | sed -n 's/^Backup verified: //p')"
 manifest="$(printf '%s\n' "$backup_output" | sed -n 's/^Manifest: //p')"
 [[ -n "$archive" && -n "$manifest" ]]
 
 createdb "$target_db"
 created_target=1
-bash scripts/database/restore-postgres.sh "$archive" "$manifest" "$target_db"
+POS_ALLOW_LEGACY_PLAINTEXT_RESTORE=YES_I_ACCEPT_LEGACY_IMPORT bash scripts/database/restore-postgres.sh "$archive" "$manifest" "$target_db"
 restored="$(psql --no-psqlrc --tuples-only --no-align --dbname="$target_db" --command="SELECT payload FROM public.$probe_table WHERE id=1;")"
 [[ "$restored" == "$payload" ]] || { echo "Restored data does not match source data." >&2; exit 1; }
 echo "Backup/restore drill passed: restored row matches source data."

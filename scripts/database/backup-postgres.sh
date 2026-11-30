@@ -2,6 +2,18 @@
 set -Eeuo pipefail
 umask 077
 
+if [[ "${POS_ALLOW_LEGACY_PLAINTEXT_BACKUP:-}" != "YES_I_ACCEPT_LOCAL_TEST_ONLY" ]]; then
+  cat >&2 <<'MESSAGE'
+DEPRECATED: this helper creates an UNENCRYPTED PostgreSQL archive.
+It is blocked by default and exists only for disposable local/CI restore tests.
+Do not use it for customer data, removable media, network shares, or off-site backups.
+For real backups use scripts/backup/backup-postgres.sh (GPG-encrypted).
+Set POS_ALLOW_LEGACY_PLAINTEXT_BACKUP=YES_I_ACCEPT_LOCAL_TEST_ONLY only inside an isolated test drill.
+MESSAGE
+  exit 2
+fi
+echo "WARNING: creating a plaintext archive for a disposable test database only." >&2
+
 usage() { echo "Usage: PGDATABASE=... PGHOST=... PGUSER=... [PGPASSWORD=...] $0 <backup-directory>" >&2; exit 2; }
 [[ $# -eq 1 ]] || usage
 : "${PGDATABASE:?PGDATABASE is required}"

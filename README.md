@@ -3,9 +3,9 @@
 Cross-platform, local-first POS foundation for restaurants, cafés, cafeterias, and small food businesses.
 
 **Targets:** Windows and macOS  
-**Status:** Engineering foundation / not a commercial release
+**Status:** Integrated engineering build / not a commercial release
 
-> The repository contains backend workflows and desktop components, but the current App.tsx is still the original Phase 0 shell. The components are not yet assembled into a complete cashier workflow. Do not install this branch for live sales.
+> The desktop shell now wires the cashier, orders, catalog, dining, delivery, purchasing, expenses, inventory, reports, printer, staff, and settings screens. This remains an engineering build, not a commercial release. Do not use it for live sales until the remaining database, printer, recovery, multi-terminal, licensing, and acceptance gates are closed.
 
 ## Product scope
 
@@ -29,8 +29,11 @@ These are product requirements. Only features identified in the implementation s
 - Local PostgreSQL connection setup; database password is stored in Windows Credential Manager or macOS Keychain.
 - Spring Boot API with Flyway migrations, catalog, order lifecycle, payment ledger, inventory, cash shifts, purchasing, suppliers, expenses, delivery, dining tables, user sessions, roles, audit history, and store settings.
 - Order creation is transactional and idempotent. Product name/unit/price are snapshotted on the order.
+- The desktop cashier flow supports product/category browsing, search, cart quantity changes, cashier-entered prices, customer/order type, split-payment drafts, and saving orders.
+- Order management supports filtering, lifecycle updates, audited cancellation/refund, manager confirmation of external payments, later balance collection with idempotency, and explicit reprint jobs.
+- Manager-only financial actions are enforced by the local API, not merely hidden in navigation.
 - Local printer enumeration, receipt formatting, OS-spooler dispatch, and a test-page endpoint are implemented. This uses the installed OS printer driver; it is not a raw ESC/POS implementation.
-- PostgreSQL custom-format backup/restore scripts with SHA-256 manifests; CI runs a restore-to-empty-database drill.
+- Encrypted PostgreSQL custom-format backup/restore under `scripts/backup`, with GPG encryption, SHA-256 verification, and a CI restore-to-empty-database drill. Legacy plaintext backup commands under `scripts/database` are blocked by default or fully disabled.
 - k6 concurrent cashier API smoke test; manual and scheduled runs are available.
 - Ed25519 license envelope verification, vendor-side signing scripts, and optional enforcement flag.
 
@@ -38,16 +41,16 @@ These are product requirements. Only features identified in the implementation s
 
 - Latest confirmed successful baseline before the expanded tests: Desktop Foundation CI, Local API CI, and Repository Validation passed at commit 03b83549.
 - New CI jobs now attempt Windows/macOS native compile and unsigned installer packaging. These builds do not prove interactive GUI operation, database setup, or printer output.
-- The current App.tsx is not yet connected to the authentication, catalog, operations, dining, delivery, settings, and staff components. A complete cashier screen and route/navigation integration remain release blockers.
+- Desktop screens are now wired to the existing API modules, but this does not prove every workflow complete. Reports currently include sales summary and top products; PDF/Excel export, expense/purchase reconciliation, deep links to source transactions, and defensible gross-profit reporting remain open.
 - Physical printers have not been tested. A successful spooler submission is not proof that paper physically printed.
 - k6 CI thresholds are regression signals on a hosted runner, not production benchmark measurements. Sustained peak, burst, soak, multi-terminal LAN, and target-hardware tests remain outstanding.
-- Backup archives are not encrypted by these scripts. Encrypt before removable/off-site storage and execute a store-specific recovery drill.
+- Official backup scripts encrypt archives with GPG. Scheduled off-site replication, retention, restoration of real restaurant data, and post-restore application verification remain open.
 - Licensing verification is implemented, but no vendor key is provisioned. Commercial enforcement defaults off. Billing, renewals, revocation, clock rollback protection, machine transfer, and contractual grace policy remain open.
 - CI produces unsigned installers only. Windows signing certificates, Apple Developer identity, notarization, update signing, and installer upgrade/uninstall verification are not configured.
 
 ## Database setup
 
-Install PostgreSQL separately and create the non-superuser app role with the scripts under scripts/database. The current app accepts loopback PostgreSQL connections only. PostgreSQL is not bundled into the installer.
+Install PostgreSQL separately and create the non-superuser app role with the scripts under scripts/database. The current app accepts loopback PostgreSQL connections only. PostgreSQL is not bundled into the installer. One application DB identity is still used for both runtime and Flyway; separate least-privilege roles and migration credentials are required. Multi-terminal LAN support is not implemented.
 
 See:
 - [Local PostgreSQL setup](docs/operations/local-database-setup.md)
@@ -59,7 +62,7 @@ See:
 
 - Desktop Foundation CI: frontend build plus Windows NSIS and macOS DMG unsigned build jobs.
 - Local API CI: PostgreSQL migrations, JUnit/integration suite, package, and backup/restore drill.
-- Performance Smoke: k6 concurrent cashier API workload (10 VUs / 60 seconds by default; configurable on manual run).
+- Performance Smoke: k6 concurrent cashier API workload (20 VUs / 120 seconds by default; configurable on manual run).
 - Repository Validation: static repository checks.
 
 ## Non-negotiable rules
@@ -79,7 +82,8 @@ See:
 
 - apps/desktop — desktop app and native Tauri shell.
 - services/local-api — local Spring Boot API.
-- scripts/database — PostgreSQL setup, backup, restore, and restore-drill helpers.
+- scripts/database — PostgreSQL setup and guarded legacy-restore/test helpers; plaintext backup entry points are disabled by default.
+- scripts/backup — official encrypted backup and restore entry points.
 - scripts/licensing — local vendor key generation and license-signing helpers.
 - performance/k6 — concurrent cashier API smoke workload.
 - docs — product, architecture, security, operations, quality, roadmap.

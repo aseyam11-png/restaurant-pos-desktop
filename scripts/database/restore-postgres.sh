@@ -2,6 +2,15 @@
 set -Eeuo pipefail
 umask 077
 
+if [[ "${POS_ALLOW_LEGACY_PLAINTEXT_RESTORE:-}" != "YES_I_ACCEPT_LEGACY_IMPORT" ]]; then
+  cat >&2 <<'MESSAGE'
+LEGACY RESTORE ONLY: this helper imports an UNENCRYPTED historical archive.
+It is blocked by default. Prefer scripts/backup/restore-postgres.sh for encrypted archives.
+Set POS_ALLOW_LEGACY_PLAINTEXT_RESTORE=YES_I_ACCEPT_LEGACY_IMPORT only when importing an existing archive into a new empty database.
+MESSAGE
+  exit 2
+fi
+
 usage() { echo "Usage: $0 <backup.dump> <backup.dump.manifest> <existing-empty-target-database>" >&2; exit 2; }
 [[ $# -eq 3 ]] || usage
 archive="$1"
