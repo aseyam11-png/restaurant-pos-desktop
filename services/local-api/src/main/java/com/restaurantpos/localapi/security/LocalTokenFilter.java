@@ -118,6 +118,7 @@ public class LocalTokenFilter extends OncePerRequestFilter {
     private static boolean requiresManager(String path, String method) {
         boolean write = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
         if (path.equals("/api/v1/users") || path.startsWith("/api/v1/users/")) return true;
+        if (path.startsWith("/api/v1/catalog") && write) return true;
         if (path.startsWith("/api/v1/purchases")
             || path.startsWith("/api/v1/settings")
             || path.startsWith("/api/v1/expenses")
