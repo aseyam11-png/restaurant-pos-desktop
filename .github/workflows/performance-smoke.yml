@@ -6,11 +6,13 @@ on:
     paths:
       - "services/local-api/**"
       - "performance/k6/**"
+      - "scripts/database/**"
       - ".github/workflows/performance-smoke.yml"
   pull_request:
     paths:
       - "services/local-api/**"
       - "performance/k6/**"
+      - "scripts/database/**"
       - ".github/workflows/performance-smoke.yml"
   workflow_dispatch:
     inputs:
@@ -36,13 +38,13 @@ jobs:
       postgres:
         image: postgres:18-alpine
         env:
-          POSTGRES_DB: restaurant_pos
-          POSTGRES_USER: restaurant_pos
-          POSTGRES_PASSWORD: ci-load-test-password
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-admin-password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U restaurant_pos -d restaurant_pos"
+          --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
@@ -50,20 +52,33 @@ jobs:
       POS_BIND_ADDRESS: 127.0.0.1
       POS_LOCAL_API_PORT: 17890
       POS_DB_URL: jdbc:postgresql://127.0.0.1:5432/restaurant_pos
-      POS_DB_USERNAME: restaurant_pos
-      POS_DB_PASSWORD: ci-load-test-password
+      POS_DB_USERNAME: restaurant_pos_runtime
+      POS_DB_PASSWORD: ci-runtime-password
+      POS_RUNTIME_DB_USERNAME: restaurant_pos_runtime
+      POS_FLYWAY_USER: restaurant_pos_migrator
+      POS_FLYWAY_PASSWORD: ci-migrator-password
       POS_LOCAL_TOKEN: ci-only-load-test-token-not-for-production
       POS_CURRENCY: ILS
       BASE_URL: http://127.0.0.1:17890
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Install PostgreSQL client utilities
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Provision restricted runtime and Flyway roles
+        run: |
+          printf '%s\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | bash scripts/database/bootstrap-postgres.sh
       - name: Package local API
         run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true -f services/local-api/pom.xml package
       - name: Start local API

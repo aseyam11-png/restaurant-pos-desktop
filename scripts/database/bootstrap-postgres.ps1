@@ -4,7 +4,8 @@ param(
     [string]$Database = "restaurant_pos",
     [string]$RuntimeUser = "restaurant_pos_runtime",
     [string]$MigratorUser = "restaurant_pos_migrator",
-    [string]$LegacyUser = "restaurant_pos"
+    [string]$LegacyUser = "restaurant_pos",
+    [switch]$DisableLegacyLogin
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,9 +96,24 @@ try {
 
     $databaseSetupSql = @"
 ALTER SCHEMA public OWNER TO "$MigratorUser";
+REVOKE CREATE ON DATABASE "$Database" FROM PUBLIC;
+REVOKE CREATE ON DATABASE "$Database" FROM "$RuntimeUser";
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM "$RuntimeUser";
 GRANT USAGE ON SCHEMA public TO "$RuntimeUser";
 GRANT CONNECT ON DATABASE "$Database" TO "$RuntimeUser";
+
+SELECT format('REVOKE %I FROM %I', granted.rolname, member.rolname)
+FROM pg_auth_members membership
+JOIN pg_roles granted ON granted.oid = membership.roleid
+JOIN pg_roles member ON member.oid = membership.member
+WHERE member.rolname IN ('$RuntimeUser', '$MigratorUser')
+\gexec
+
+ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
+  REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
+  REVOKE ALL ON SEQUENCES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE ON TABLES TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
@@ -108,20 +124,36 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
     $databaseSetupSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
     if ($LASTEXITCODE -ne 0) { throw "Could not apply runtime DML grants." }
 
+    $runtimeReassignSql = 'REASSIGN OWNED BY "{0}" TO "{1}";' -f $RuntimeUser, $MigratorUser
+    $runtimeReassignSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
+    if ($LASTEXITCODE -ne 0) { throw "Could not transfer objects owned by the runtime role to the migrator." }
+
     if ($legacyExists.Trim() -eq "1") {
         $reassignSql = 'REASSIGN OWNED BY "{0}" TO "{1}";' -f $LegacyUser, $MigratorUser
         $reassignSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
         if ($LASTEXITCODE -ne 0) { throw "Could not transfer existing database objects to the migrator role." }
-        $disableLegacySql = 'ALTER ROLE "{0}" WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;' -f $LegacyUser
-        & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d postgres -c $disableLegacySql
-        if ($LASTEXITCODE -ne 0) { throw "Could not disable the legacy database login." }
+        if ($DisableLegacyLogin) {
+            $disableLegacySql = 'ALTER ROLE "{0}" WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;' -f $LegacyUser
+            & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d postgres -c $disableLegacySql
+            if ($LASTEXITCODE -ne 0) { throw "Could not disable the legacy database login." }
+        } else {
+            Write-Warning "Legacy role '$LegacyUser' remains LOGIN-enabled. Disable it only after checking all other databases/services on this PostgreSQL server."
+        }
     }
 
     $existingGrantsSql = @"
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM "$RuntimeUser";
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO "$RuntimeUser";
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM "$RuntimeUser";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
+SELECT format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.flyway_schema_history FROM %I', '$RuntimeUser')
+WHERE to_regclass('public.flyway_schema_history') IS NOT NULL
+\gexec
+SELECT format('GRANT SELECT ON TABLE public.flyway_schema_history TO %I', '$RuntimeUser')
+WHERE to_regclass('public.flyway_schema_history') IS NOT NULL
+\gexec
 "@
     $existingGrantsSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
     if ($LASTEXITCODE -ne 0) { throw "Could not grant runtime access to existing tables and sequences." }
@@ -130,7 +162,11 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
     Write-Host "Database: $Database"
     Write-Host "Runtime role: $RuntimeUser (SELECT/INSERT/UPDATE only; no DELETE, DDL, or schema ownership)"
     Write-Host "Migrator role: $MigratorUser (database/schema owner; used by Flyway)"
-    Write-Host "Legacy role: $LegacyUser (NOLOGIN after ownership transfer, when it existed)"
+    if ($DisableLegacyLogin) {
+        Write-Host "Legacy role: $LegacyUser (NOLOGIN; operator explicitly confirmed no other dependencies)"
+    } else {
+        Write-Host "Legacy role: $LegacyUser (login state unchanged; disable only after checking other databases/services)"
+    }
     Write-Host "Enter both role names and passwords in Restaurant POS. Passwords are stored in the OS credential vault."
 }
 finally {

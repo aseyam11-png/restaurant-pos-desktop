@@ -7,6 +7,11 @@ DATABASE="${POS_DB_NAME:-restaurant_pos}"
 RUNTIME_USER="${POS_RUNTIME_DB_USER:-restaurant_pos_runtime}"
 MIGRATOR_USER="${POS_MIGRATOR_DB_USER:-restaurant_pos_migrator}"
 LEGACY_USER="${POS_LEGACY_DB_USER:-restaurant_pos}"
+DISABLE_LEGACY_LOGIN="${POS_DISABLE_LEGACY_ROLE:-NO}"
+if [[ "$DISABLE_LEGACY_LOGIN" != "NO" && "$DISABLE_LEGACY_LOGIN" != "YES_I_CONFIRMED_NO_OTHER_DEPENDENCIES" ]]; then
+  echo "POS_DISABLE_LEGACY_ROLE must be NO or the explicit confirmation token." >&2
+  exit 1
+fi
 
 validate_identifier() {
   local value="$1"
@@ -93,9 +98,25 @@ fi
 LEGACY_EXISTS="$(psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$LEGACY_USER'")"
 psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d "$DATABASE" <<SQL
 ALTER SCHEMA public OWNER TO "$MIGRATOR_USER";
+REVOKE CREATE ON DATABASE "$DATABASE" FROM PUBLIC;
+REVOKE CREATE ON DATABASE "$DATABASE" FROM "$RUNTIME_USER";
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM "$RUNTIME_USER";
 GRANT USAGE ON SCHEMA public TO "$RUNTIME_USER";
 GRANT CONNECT ON DATABASE "$DATABASE" TO "$RUNTIME_USER";
+
+-- Remove role memberships; NOINHERIT alone does not prevent a session from SET ROLE.
+SELECT format('REVOKE %I FROM %I', granted.rolname, member.rolname)
+FROM pg_auth_members membership
+JOIN pg_roles granted ON granted.oid = membership.roleid
+JOIN pg_roles member ON member.oid = membership.member
+WHERE member.rolname IN ('$RUNTIME_USER', '$MIGRATOR_USER')
+\gexec
+
+ALTER DEFAULT PRIVILEGES FOR ROLE "$MIGRATOR_USER" IN SCHEMA public
+  REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE "$MIGRATOR_USER" IN SCHEMA public
+  REVOKE ALL ON SEQUENCES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MIGRATOR_USER" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE ON TABLES TO "$RUNTIME_USER";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MIGRATOR_USER" IN SCHEMA public
@@ -104,25 +125,55 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "$MIGRATOR_USER" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO "$RUNTIME_USER";
 SQL
 
+# Transfer any objects accidentally owned by the runtime identity before applying
+# table grants. This keeps the runtime account from retaining owner-level powers.
+psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d "$DATABASE" <<SQL
+REASSIGN OWNED BY "$RUNTIME_USER" TO "$MIGRATOR_USER";
+SQL
+
 if [[ "$LEGACY_EXISTS" == "1" ]]; then
   psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d "$DATABASE" <<SQL
 REASSIGN OWNED BY "$LEGACY_USER" TO "$MIGRATOR_USER";
 SQL
-  psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres <<SQL
+  if [[ "$DISABLE_LEGACY_LOGIN" == "YES_I_CONFIRMED_NO_OTHER_DEPENDENCIES" ]]; then
+    psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres <<SQL
 ALTER ROLE "$LEGACY_USER" WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 SQL
+  else
+    echo "Legacy role '$LEGACY_USER' remains LOGIN-enabled. Disable it only after checking all other databases/services on this PostgreSQL server."
+  fi
 fi
 
 psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d "$DATABASE" <<SQL
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM "$RUNTIME_USER";
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO "$RUNTIME_USER";
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM "$RUNTIME_USER";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RUNTIME_USER";
+
+-- Flyway history is readable by runtime but only writable by the migrator.
+SELECT format(
+  'REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.flyway_schema_history FROM %I',
+  '$RUNTIME_USER'
+)
+WHERE to_regclass('public.flyway_schema_history') IS NOT NULL
+\gexec
+SELECT format(
+  'GRANT SELECT ON TABLE public.flyway_schema_history TO %I',
+  '$RUNTIME_USER'
+)
+WHERE to_regclass('public.flyway_schema_history') IS NOT NULL
+\gexec
 SQL
 
 echo "Separate non-superuser PostgreSQL roles are ready."
 echo "Database: $DATABASE"
 echo "Runtime role: $RUNTIME_USER (SELECT/INSERT/UPDATE and sequence USAGE/SELECT only; no DELETE, DDL, or schema ownership)"
 echo "Migrator role: $MIGRATOR_USER (database/schema owner; used by Flyway)"
-echo "Legacy role: $LEGACY_USER (NOLOGIN after ownership transfer, when it existed)"
+if [[ "$DISABLE_LEGACY_LOGIN" == "YES_I_CONFIRMED_NO_OTHER_DEPENDENCIES" ]]; then
+  echo "Legacy role: $LEGACY_USER (NOLOGIN; operator explicitly confirmed no other dependencies)"
+else
+  echo "Legacy role: $LEGACY_USER (login state unchanged; disable only after checking other databases/services)"
+fi
 echo "Enter both role names and passwords in Restaurant POS. Passwords are stored in the OS credential vault."

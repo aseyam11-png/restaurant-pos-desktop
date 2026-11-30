@@ -149,6 +149,7 @@ fn start_local_api(
         )
         .env("POS_DB_USERNAME", &database.runtime_username)
         .env("POS_DB_PASSWORD", &database.runtime_password)
+        .env("POS_RUNTIME_DB_USERNAME", &database.runtime_username)
         .env("POS_FLYWAY_USER", &database.migrator_username)
         .env("POS_FLYWAY_PASSWORD", &database.migrator_password)
         .env("POS_CURRENCY", std::env::var("POS_CURRENCY").unwrap_or_else(|_| "ILS".to_string()))
