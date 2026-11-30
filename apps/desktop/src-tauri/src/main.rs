@@ -21,8 +21,10 @@ struct RuntimeDatabaseConfig {
     host: String,
     port: u16,
     database: String,
-    username: String,
-    password: String,
+    runtime_username: String,
+    runtime_password: String,
+    migrator_username: String,
+    migrator_password: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -31,7 +33,13 @@ struct DatabaseConfigFile {
     host: String,
     port: u16,
     database: String,
-    username: String,
+    #[serde(default)]
+    runtime_username: Option<String>,
+    #[serde(default)]
+    migrator_username: Option<String>,
+    // Read-only compatibility field for pre-role-split database.json files.
+    #[serde(default)]
+    username: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -41,7 +49,8 @@ struct DatabaseConfigStatus {
     host: Option<String>,
     port: Option<u16>,
     database: Option<String>,
-    username: Option<String>,
+    runtime_username: Option<String>,
+    migrator_username: Option<String>,
 }
 
 struct PosApiState {
@@ -135,8 +144,10 @@ fn start_local_api(
             "POS_DB_URL",
             format!("jdbc:postgresql://{}:{}/{}", database.host, database.port, database.database),
         )
-        .env("POS_DB_USERNAME", &database.username)
-        .env("POS_DB_PASSWORD", &database.password)
+        .env("POS_DB_USERNAME", &database.runtime_username)
+        .env("POS_DB_PASSWORD", &database.runtime_password)
+        .env("POS_FLYWAY_USER", &database.migrator_username)
+        .env("POS_FLYWAY_PASSWORD", &database.migrator_password)
         .env("POS_CURRENCY", std::env::var("POS_CURRENCY").unwrap_or_else(|_| "ILS".to_string()))
         .stdin(Stdio::null())
         .stdout(stdout)
@@ -149,8 +160,10 @@ fn validate_database_config(
     host: &str,
     port: u16,
     database: &str,
-    username: &str,
-    password: &str,
+    runtime_username: &str,
+    runtime_password: &str,
+    migrator_username: &str,
+    migrator_password: &str,
 ) -> Result<RuntimeDatabaseConfig, String> {
     if !matches!(host, "localhost" | "127.0.0.1") {
         return Err("For this single-computer release, PostgreSQL must listen on localhost.".to_string());
@@ -164,23 +177,39 @@ fn validate_database_config(
             && value.as_bytes()[0].is_ascii_alphabetic()
             && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     };
-    if !valid_identifier(database) || !valid_identifier(username) {
-        return Err("Database and username must be valid PostgreSQL identifiers.".to_string());
+    if !valid_identifier(database)
+        || !valid_identifier(runtime_username)
+        || !valid_identifier(migrator_username)
+    {
+        return Err("Database, runtime role, and migrator role must be valid PostgreSQL identifiers.".to_string());
     }
-    if password.is_empty() || password.len() > 256 || password.contains('\0') {
-        return Err("Database password must contain 1 to 256 characters.".to_string());
+    if runtime_username == migrator_username {
+        return Err("Runtime and migrator roles must be different PostgreSQL accounts.".to_string());
+    }
+    for (label, password) in [
+        ("Runtime database password", runtime_password),
+        ("Migrator database password", migrator_password),
+    ] {
+        if password.is_empty() || password.len() > 256 || password.contains('\0') {
+            return Err(format!("{label} must contain 1 to 256 characters."));
+        }
+    }
+    if runtime_password == migrator_password {
+        return Err("Use separate passwords for runtime and migrator roles.".to_string());
     }
     Ok(RuntimeDatabaseConfig {
         host: host.to_string(),
         port,
         database: database.to_string(),
-        username: username.to_string(),
-        password: password.to_string(),
+        runtime_username: runtime_username.to_string(),
+        runtime_password: runtime_password.to_string(),
+        migrator_username: migrator_username.to_string(),
+        migrator_password: migrator_password.to_string(),
     })
 }
 
-fn database_password_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("com.restaurantpos.desktop", "postgresql-password")
+fn database_password_entry(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("com.restaurantpos.desktop", account)
         .map_err(|error| format!("Could not access the operating-system credential vault: {error}"))
 }
 
@@ -189,41 +218,55 @@ fn persist_database_config(
     config: &RuntimeDatabaseConfig,
 ) -> Result<(), String> {
     let directory = app.path().app_config_dir().map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let file_path = directory.join("database.json");
     let temporary_path = directory.join("database.json.tmp");
     let file_config = DatabaseConfigFile {
         host: config.host.clone(),
         port: config.port,
         database: config.database.clone(),
-        username: config.username.clone(),
+        runtime_username: Some(config.runtime_username.clone()),
+        migrator_username: Some(config.migrator_username.clone()),
+        username: None,
     };
     let bytes = serde_json::to_vec_pretty(&file_config).map_err(|error| error.to_string())?;
-    std::fs::write(&temporary_path, bytes).map_err(|error| error.to_string())?;
+    fs::write(&temporary_path, bytes).map_err(|error| error.to_string())?;
 
     let backup_path = directory.join("database.json.bak");
     if backup_path.exists() {
-        std::fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
+        fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
     }
     let had_previous = file_path.exists();
     if had_previous {
-        std::fs::rename(&file_path, &backup_path).map_err(|error| error.to_string())?;
+        fs::rename(&file_path, &backup_path).map_err(|error| error.to_string())?;
     }
-    if let Err(error) = std::fs::rename(&temporary_path, &file_path) {
+    if let Err(error) = fs::rename(&temporary_path, &file_path) {
         if had_previous {
-            let _ = std::fs::rename(&backup_path, &file_path);
+            let _ = fs::rename(&backup_path, &file_path);
         }
         return Err(error.to_string());
     }
-    if let Err(error) = database_password_entry()?.set_password(&config.password) {
-        let _ = std::fs::remove_file(&file_path);
+
+    let runtime_entry = database_password_entry("postgresql-runtime-password")?;
+    if let Err(error) = runtime_entry.set_password(&config.runtime_password) {
+        let _ = fs::remove_file(&file_path);
         if had_previous {
-            let _ = std::fs::rename(&backup_path, &file_path);
+            let _ = fs::rename(&backup_path, &file_path);
         }
-        return Err(format!("Could not store the database password securely: {error}"));
+        return Err(format!("Could not store the runtime database password securely: {error}"));
     }
+
+    let migrator_entry = database_password_entry("postgresql-migrator-password")?;
+    if let Err(error) = migrator_entry.set_password(&config.migrator_password) {
+        let _ = fs::remove_file(&file_path);
+        if had_previous {
+            let _ = fs::rename(&backup_path, &file_path);
+        }
+        return Err(format!("Could not store the migrator database password securely: {error}"));
+    }
+
     if backup_path.exists() {
-        std::fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
+        fs::remove_file(&backup_path).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -233,23 +276,38 @@ fn load_database_config(app: &AppHandle) -> Result<Option<RuntimeDatabaseConfig>
     let file_path = directory.join("database.json");
     let backup_path = directory.join("database.json.bak");
     if !file_path.exists() && backup_path.exists() {
-        std::fs::rename(&backup_path, &file_path).map_err(|error| error.to_string())?;
+        fs::rename(&backup_path, &file_path).map_err(|error| error.to_string())?;
     }
     if !file_path.exists() {
         return Ok(None);
     }
-    let bytes = std::fs::read(&file_path).map_err(|error| error.to_string())?;
+    let bytes = fs::read(&file_path).map_err(|error| error.to_string())?;
     let file_config: DatabaseConfigFile = serde_json::from_slice(&bytes)
         .map_err(|error| format!("The saved database configuration is invalid: {error}"))?;
-    let password = database_password_entry()?
+
+    // Older single-role settings are intentionally not auto-started. Require the owner
+    // to provision separate roles and enter both secrets before the API can start.
+    let (Some(runtime_username), Some(migrator_username)) =
+        (file_config.runtime_username, file_config.migrator_username)
+    else {
+        return Ok(None);
+    };
+
+    let runtime_password = database_password_entry("postgresql-runtime-password")?
         .get_password()
-        .map_err(|error| format!("The saved database password is unavailable in the OS credential vault: {error}"))?;
+        .map_err(|error| format!("The runtime database password is unavailable in the OS credential vault: {error}"))?;
+    let migrator_password = database_password_entry("postgresql-migrator-password")?
+        .get_password()
+        .map_err(|error| format!("The migrator database password is unavailable in the OS credential vault: {error}"))?;
+
     validate_database_config(
         &file_config.host,
         file_config.port,
         &file_config.database,
-        &file_config.username,
-        &password,
+        &runtime_username,
+        &runtime_password,
+        &migrator_username,
+        &migrator_password,
     ).map(Some)
 }
 
@@ -262,14 +320,16 @@ fn database_config_status(state: State<'_, PosApiState>) -> DatabaseConfigStatus
                 host: Some(config.host.clone()),
                 port: Some(config.port),
                 database: Some(config.database.clone()),
-                username: Some(config.username.clone()),
+                runtime_username: Some(config.runtime_username.clone()),
+                migrator_username: Some(config.migrator_username.clone()),
             },
             None => DatabaseConfigStatus {
                 configured: false,
                 host: None,
                 port: None,
                 database: None,
-                username: None,
+                runtime_username: None,
+                migrator_username: None,
             },
         },
         Err(_) => DatabaseConfigStatus {
@@ -277,7 +337,8 @@ fn database_config_status(state: State<'_, PosApiState>) -> DatabaseConfigStatus
             host: None,
             port: None,
             database: None,
-            username: None,
+            runtime_username: None,
+            migrator_username: None,
         },
     }
 }
@@ -289,10 +350,16 @@ fn configure_database(
     host: String,
     port: u16,
     database: String,
-    username: String,
-    password: String,
+    runtime_username: String,
+    runtime_password: String,
+    migrator_username: String,
+    migrator_password: String,
 ) -> Result<DatabaseConfigStatus, String> {
-    let config = validate_database_config(&host, port, &database, &username, &password)?;
+    let config = validate_database_config(
+        &host, port, &database,
+        &runtime_username, &runtime_password,
+        &migrator_username, &migrator_password,
+    )?;
     persist_database_config(&app, &config)?;
 
     {
@@ -319,7 +386,8 @@ fn configure_database(
         host: Some(config.host),
         port: Some(config.port),
         database: Some(config.database),
-        username: Some(config.username),
+        runtime_username: Some(config.runtime_username),
+        migrator_username: Some(config.migrator_username),
     })
 }
 
@@ -519,32 +587,47 @@ fn main() {
 mod database_config_tests {
     use super::validate_database_config;
 
-    #[test]
-    fn accepts_only_loopback_database_connections() {
-        assert!(validate_database_config(
-            "127.0.0.1", 5432, "restaurant_pos", "restaurant_pos", "secret"
-        ).is_ok());
-        assert!(validate_database_config(
-            "localhost", 5432, "restaurant_pos", "restaurant_pos", "secret"
-        ).is_ok());
-        assert!(validate_database_config(
-            "db.example.com", 5432, "restaurant_pos", "restaurant_pos", "secret"
-        ).is_err());
+    fn valid_config(host: &str) -> bool {
+        validate_database_config(
+            host, 5432, "restaurant_pos",
+            "restaurant_pos_runtime", "runtime-secret",
+            "restaurant_pos_migrator", "migrator-secret",
+        ).is_ok()
     }
 
     #[test]
-    fn rejects_invalid_postgres_identifiers_and_empty_passwords() {
+    fn accepts_only_loopback_database_connections() {
+        assert!(valid_config("127.0.0.1"));
+        assert!(valid_config("localhost"));
+        assert!(!valid_config("db.example.com"));
+    }
+
+    #[test]
+    fn rejects_invalid_or_shared_postgres_roles_and_passwords() {
         assert!(validate_database_config(
-            "127.0.0.1", 5432, "bad-name", "restaurant_pos", "secret"
+            "127.0.0.1", 5432, "bad-name",
+            "restaurant_pos_runtime", "runtime-secret",
+            "restaurant_pos_migrator", "migrator-secret",
         ).is_err());
         assert!(validate_database_config(
-            "127.0.0.1", 5432, "restaurant_pos", "bad user", "secret"
+            "127.0.0.1", 5432, "restaurant_pos",
+            "bad user", "runtime-secret",
+            "restaurant_pos_migrator", "migrator-secret",
         ).is_err());
         assert!(validate_database_config(
-            "127.0.0.1", 0, "restaurant_pos", "restaurant_pos", "secret"
+            "127.0.0.1", 5432, "restaurant_pos",
+            "restaurant_pos_runtime", "runtime-secret",
+            "restaurant_pos_runtime", "migrator-secret",
         ).is_err());
         assert!(validate_database_config(
-            "127.0.0.1", 5432, "restaurant_pos", "restaurant_pos", ""
+            "127.0.0.1", 5432, "restaurant_pos",
+            "restaurant_pos_runtime", "",
+            "restaurant_pos_migrator", "migrator-secret",
+        ).is_err());
+        assert!(validate_database_config(
+            "127.0.0.1", 5432, "restaurant_pos",
+            "restaurant_pos_runtime", "same-secret",
+            "restaurant_pos_migrator", "same-secret",
         ).is_err());
     }
 
