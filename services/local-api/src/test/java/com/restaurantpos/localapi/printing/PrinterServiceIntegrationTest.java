@@ -69,7 +69,7 @@ class PrinterServiceIntegrationTest {
         );
         assertEquals("DISPATCHED", customerResult.status());
         assertTrue(transport.printedDocuments().get(0).contains("فاتورة بيع"));
-        assertFalse(String.join("\\n", transport.printedDocuments().get(0)).contains("1 piece"));
+        assertFalse(String.join("\n", transport.printedDocuments().get(0)).contains("1 piece"));
 
         var kitchenResult = printer.dispatch(
             kitchenJobId, new DispatchPrintRequest("Test Printer", 80)
