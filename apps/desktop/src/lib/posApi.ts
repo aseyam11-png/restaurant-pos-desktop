@@ -457,6 +457,8 @@ export const posApi = {
     apiRequest<OrderView>("PATCH", `/api/v1/orders/${encodeURIComponent(id)}/preparation`, status),
   refundOrder: (id: string, reason: string, refundedBy: string) =>
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/refund`, { reason, refundedBy }),
+  addPayment: (orderId: string, request: PaymentLine, key: string) =>
+    apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(orderId)}/payments`, request, key),
   confirmPayment: (orderId: string, paymentId: string, confirmedBy: string) =>
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(orderId)}/payments/${encodeURIComponent(paymentId)}/confirm`, { confirmedBy }),
   enqueueReprint: (id: string) =>

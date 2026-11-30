@@ -110,6 +110,53 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void additionalPaymentsAreIdempotentBoundedAndUpdateCashLedger() {
+        cashShifts.open(new OpenShiftRequest(BigDecimal.ZERO, "Owner"));
+        var category = catalog.createCategory(new CreateCategoryRequest("AddPayment-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Deferred payment product", "piece", PricingMode.FIXED,
+            new BigDecimal("20.00"), false
+        ));
+        OrderView order = orders.createOrder("deferred-order-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Deferred customer", OrderType.DINE_IN,
+            List.of(new OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+        ));
+        assertEquals(PaymentStatus.UNPAID, order.paymentStatus());
+
+        String cashKey = "add-cash-" + UUID.randomUUID();
+        PaymentRequest cashPayment = new PaymentRequest(PaymentMethod.CASH, new BigDecimal("5.00"), null);
+        OrderView partial = orders.addPayment(order.id(), cashKey, cashPayment);
+        assertEquals(PaymentStatus.PARTIALLY_PAID, partial.paymentStatus());
+        assertEquals(new BigDecimal("5.00"), cashShifts.active().expectedCash());
+
+        OrderView replay = orders.addPayment(order.id(), cashKey, cashPayment);
+        assertEquals(1, replay.payments().size());
+        assertEquals(new BigDecimal("5.00"), cashShifts.active().expectedCash());
+
+        assertThrows(PosException.class, () -> orders.addPayment(
+            order.id(), cashKey, new PaymentRequest(PaymentMethod.CASH, new BigDecimal("6.00"), null)
+        ));
+
+        String walletKey = "add-wallet-" + UUID.randomUUID();
+        OrderView awaitingWallet = orders.addPayment(
+            order.id(), walletKey,
+            new PaymentRequest(PaymentMethod.WALLET, new BigDecimal("15.00"), "0591234567")
+        );
+        assertEquals(PaymentStatus.PENDING_CONFIRMATION, awaitingWallet.paymentStatus());
+        var pending = awaitingWallet.payments().stream()
+            .filter(payment -> payment.status() == IndividualPaymentStatus.PENDING_CONFIRMATION)
+            .findFirst().orElseThrow();
+        OrderView paid = orders.confirmPayment(order.id(), pending.id(), "Owner");
+        assertEquals(PaymentStatus.PAID, paid.paymentStatus());
+        assertEquals(new BigDecimal("5.00"), cashShifts.active().expectedCash());
+
+        assertThrows(PosException.class, () -> orders.addPayment(
+            order.id(), "overpay-" + UUID.randomUUID(),
+            new PaymentRequest(PaymentMethod.CASH, new BigDecimal("0.01"), null)
+        ));
+    }
+    @Test
     void refundIsAuditedIdempotentAndCanBeFollowedByCancellation() {
         cashShifts.open(new OpenShiftRequest(BigDecimal.ZERO, "Owner"));
         var category = catalog.createCategory(new CreateCategoryRequest("Refund-" + UUID.randomUUID(), 0));

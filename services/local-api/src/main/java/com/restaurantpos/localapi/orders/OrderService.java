@@ -521,6 +521,114 @@ public class OrderService {
     }
 
     @Transactional
+    public OrderView addPayment(UUID orderId, String idempotencyKey, PaymentRequest request) {
+        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {
+            throw PosException.badRequest("IDEMPOTENCY_KEY_REQUIRED", "A non-empty Idempotency-Key header of at most 128 characters is required.");
+        }
+        if (request == null || request.method() == null) {
+            throw PosException.badRequest("INVALID_PAYMENT", "A payment method and amount are required.");
+        }
+        BigDecimal amount = OrderPricing.moneyOrZero(request.amount());
+        if (amount.signum() <= 0) {
+            throw PosException.badRequest("INVALID_PAYMENT_AMOUNT", "Payment amount must be greater than zero.");
+        }
+        if (request.method() != PaymentMethod.WALLET && request.senderPhone() != null && !request.senderPhone().isBlank()) {
+            throw PosException.badRequest("SENDER_PHONE_NOT_ALLOWED", "A sender phone number can only be recorded for a wallet transfer.");
+        }
+
+        Long orderExists = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM orders WHERE id = ?",
+            Long.class,
+            orderId
+        );
+        if (orderExists == null || orderExists == 0) {
+            throw PosException.notFound("Order was not found.");
+        }
+
+        String requestHash = paymentRequestHash(orderId, request);
+        int claimed = jdbc.update("""
+            INSERT INTO payment_idempotency(idempotency_key, request_hash, order_id)
+            VALUES (?, ?, ?)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """, idempotencyKey, requestHash, orderId);
+        if (claimed == 0) {
+            PaymentIdempotencyRow existing = jdbc.query(
+                "SELECT request_hash, order_id, payment_id FROM payment_idempotency WHERE idempotency_key = ?",
+                rs -> rs.next() ? new PaymentIdempotencyRow(rs.getString("request_hash"), rs.getObject("order_id", UUID.class), rs.getObject("payment_id", UUID.class)) : null,
+                idempotencyKey
+            );
+            if (existing == null || !requestHash.equals(existing.requestHash()) || !orderId.equals(existing.orderId())) {
+                throw PosException.conflict("IDEMPOTENCY_KEY_REUSED", "This payment idempotency key was already used with a different request.");
+            }
+            if (existing.paymentId() == null) {
+                throw PosException.conflict("IDEMPOTENCY_IN_PROGRESS", "The original payment request has not completed.");
+            }
+            return getOrder(orderId);
+        }
+
+        PaymentStatusRow order = jdbc.query(
+            "SELECT total, payment_status, preparation_status FROM orders WHERE id = ? FOR UPDATE",
+            rs -> rs.next() ? new PaymentStatusRow(rs.getBigDecimal("total"), rs.getString("payment_status"), rs.getString("preparation_status")) : null,
+            orderId
+        );
+        if (order == null) throw PosException.notFound("Order was not found.");
+        if ("CANCELLED".equals(order.preparationStatus())) {
+            throw PosException.conflict("CANCELLED_ORDER_PAYMENT", "A cancelled order cannot accept additional payments.");
+        }
+        if ("REFUNDED".equals(order.paymentStatus())) {
+            throw PosException.conflict("REFUNDED_ORDER_PAYMENT", "A fully refunded order cannot accept additional payments.");
+        }
+
+        PaymentTotals currentTotals = jdbc.query(
+            """
+            SELECT
+              COALESCE(SUM(amount) FILTER (WHERE status = 'CONFIRMED'), 0) AS confirmed_amount,
+              COALESCE(SUM(amount) FILTER (WHERE status = 'PENDING_CONFIRMATION'), 0) AS pending_amount
+            FROM payments WHERE order_id = ?
+            """,
+            rs -> rs.next() ? new PaymentTotals(rs.getBigDecimal("confirmed_amount"), rs.getBigDecimal("pending_amount")) : new PaymentTotals(BigDecimal.ZERO, BigDecimal.ZERO),
+            orderId
+        );
+        BigDecimal committedAmount = currentTotals.confirmed().add(currentTotals.pending());
+        if (committedAmount.add(amount).compareTo(order.total()) > 0) {
+            throw PosException.conflict("PAYMENT_EXCEEDS_BALANCE", "The payment amount exceeds the remaining order balance.");
+        }
+
+        UUID cashShiftId = request.method() == PaymentMethod.CASH ? cashShifts.requireOpenShiftForUpdate() : null;
+        IndividualPaymentStatus status = request.method() == PaymentMethod.CASH
+            ? IndividualPaymentStatus.CONFIRMED : IndividualPaymentStatus.PENDING_CONFIRMATION;
+        UUID paymentId = UUID.randomUUID();
+        String senderPhone = request.method() == PaymentMethod.WALLET && request.senderPhone() != null && !request.senderPhone().isBlank()
+            ? request.senderPhone().trim() : null;
+        String currency = jdbc.queryForObject("SELECT currency FROM orders WHERE id = ?", String.class, orderId).trim();
+        jdbc.update("""
+            INSERT INTO payments(id, order_id, method, status, amount, currency, sender_phone, confirmed_at, confirmed_by, cash_shift_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            paymentId, orderId, request.method().name(), status.name(), amount, currency, senderPhone,
+            status == IndividualPaymentStatus.CONFIRMED ? OffsetDateTime.now() : null,
+            status == IndividualPaymentStatus.CONFIRMED ? CurrentActor.name() : null, cashShiftId);
+
+        if (request.method() == PaymentMethod.CASH) {
+            cashShifts.recordMovement(cashShiftId, MovementType.SALE, Direction.IN, amount,
+                "Additional cash payment for order " + orderId, CurrentActor.name(), "PAYMENT", paymentId);
+        }
+
+        PaymentStatus nextStatus = resolvePaymentStatus(orderId, order.total());
+        jdbc.update("UPDATE orders SET payment_status = ?, updated_at = now() WHERE id = ?", nextStatus.name(), orderId);
+        jdbc.update("""
+            INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, payload)
+            VALUES (?, 'ORDER', ?, 'PAYMENT_ADDED', ?, '{}'::jsonb)
+            """, UUID.randomUUID(), orderId, CurrentActor.name());
+        String payload = "{\"eventVersion\":1,\"orderId\":\"" + orderId + "\",\"paymentId\":\"" + paymentId + "\"}";
+        jdbc.update("""
+            INSERT INTO outbox_events(id, aggregate_type, aggregate_id, event_type, payload)
+            VALUES (?, 'ORDER', ?, 'PAYMENT_ADDED', CAST(? AS jsonb))
+            """, UUID.randomUUID(), orderId, payload);
+        jdbc.update("UPDATE payment_idempotency SET payment_id = ? WHERE idempotency_key = ?", paymentId, idempotencyKey);
+        return getOrder(orderId);
+    }
+    @Transactional
     public OrderView confirmPayment(UUID orderId, UUID paymentId, String confirmedBy) {
         String actor = CurrentActor.name();
         PaymentStatusRow order = jdbc.query(
@@ -690,6 +798,16 @@ public class OrderService {
         return PaymentStatus.UNPAID;
     }
 
+    private static String paymentRequestHash(UUID orderId, PaymentRequest request) {
+        try {
+            String canonical = orderId + "|" + request.method() + "|" + OrderPricing.moneyOrZero(request.amount()).toPlainString() + "|"
+                + (request.senderPhone() == null ? "" : request.senderPhone().trim());
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception exception) {
+            throw new IllegalStateException("SHA-256 is unavailable.", exception);
+        }
+    }
     private static String requestHash(CreateOrderRequest request) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -734,6 +852,7 @@ public class OrderService {
     private record RefundablePayment(UUID id, BigDecimal amount, String currency, String method) {}
     private record PaymentStatusRow(BigDecimal total, String status, String preparationStatus) {}
     private record PaymentTotals(BigDecimal confirmed, BigDecimal pending) {}
+    private record PaymentIdempotencyRow(String requestHash, UUID orderId, UUID paymentId) {}
     private BigDecimal calculateStoreTax(
         BigDecimal subtotal,
         BigDecimal discountAmount,

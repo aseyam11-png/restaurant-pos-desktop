@@ -62,6 +62,14 @@ public class OrderController {
         return service.refundOrder(id, request.reason(), request.refundedBy());
     }
 
+    @PostMapping("/orders/{id}/payments")
+    public OrderView addPayment(
+        @PathVariable UUID id,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @Valid @RequestBody PaymentRequest request
+    ) {
+        return service.addPayment(id, idempotencyKey, request);
+    }
     @PostMapping("/orders/{orderId}/payments/{paymentId}/confirm")
     public OrderView confirmPayment(
         @PathVariable UUID orderId,

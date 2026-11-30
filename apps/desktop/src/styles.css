@@ -437,3 +437,13 @@ tbody tr:hover { background: #1d2326; }
   .report-filters input { min-width:0; width:100%; }
   .license-status-card dl { grid-template-columns:1fr; }
 }
+
+
+.additional-payment-card { display:grid; gap:10px; margin-top:14px; padding:14px; border:1px solid #46514b; border-radius:6px; background:#1c2421; }
+.additional-payment-card h3 { margin:0; color:#dce3d9; font-size:12px; }
+.additional-payment-card .form-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.additional-payment-card label { display:grid; gap:5px; color:#a6b1aa; font-size:9px; }
+.additional-payment-card input,.additional-payment-card select { min-height:35px; width:100%; padding:0 9px; border:1px solid #3e4943; border-radius:4px; background:#121816; color:#eee; font-size:10px; }
+.additional-payment-card .primary-action { margin:0; max-width:220px; }
+.orders-toolbar input { width:min(240px,40vw); }
+@media(max-width:700px) { .additional-payment-card .form-row { grid-template-columns:1fr; } .orders-toolbar input { width:100%; } }

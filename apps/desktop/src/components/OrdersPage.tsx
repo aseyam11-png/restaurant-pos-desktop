@@ -4,6 +4,8 @@ import {
   type LocalPrinter,
   type OrderPaymentView,
   type OrderView,
+  type PaymentLine,
+  type PaymentMethod,
   type PreparationStatus,
   type PrintJobView,
 } from "../lib/posApi";
@@ -70,8 +72,13 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [filter, setFilter] = useState("ALL");
+  const [search, setSearch] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [newPaymentMethod, setNewPaymentMethod] = useState<PaymentMethod>("CASH");
+  const [newPaymentAmount, setNewPaymentAmount] = useState("");
+  const [newPaymentSenderPhone, setNewPaymentSenderPhone] = useState("");
+  const [pendingPayment, setPendingPayment] = useState<{ key: string; request: PaymentLine } | null>(null);
   const [printerName, setPrinterName] = useState("");
   const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
   const [printers, setPrinters] = useState<LocalPrinter[]>([]);
@@ -84,13 +91,19 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   );
 
   const visibleOrders = useMemo(() => orders.filter((order) => {
+    const query = search.trim().toLocaleLowerCase();
+    const matchesSearch = !query
+      || order.customerName.toLocaleLowerCase().includes(query)
+      || String(order.orderNumber).includes(query)
+      || order.id.toLocaleLowerCase().includes(query);
+    if (!matchesSearch) return false;
     if (filter === "ALL") return true;
     if (filter === "ACTIVE") return !["DELIVERED", "CANCELLED"].includes(order.preparationStatus);
     if (filter === "CANCELLED") return order.preparationStatus === "CANCELLED";
     if (filter === "DELIVERED") return order.preparationStatus === "DELIVERED";
     if (filter === "UNPAID") return ["UNPAID", "PARTIALLY_PAID", "PENDING_CONFIRMATION"].includes(order.paymentStatus);
     return true;
-  }), [orders, filter]);
+  }), [orders, filter, search]);
 
   const refresh = async () => {
     setBusy(true);
@@ -191,6 +204,62 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
     }
   };
 
+  const submitPendingPayment = async (command: { key: string; request: PaymentLine }) => {
+    if (!selectedOrder) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await posApi.addPayment(selectedOrder.id, command.request, command.key);
+      updateSelected(updated);
+      setPendingPayment(null);
+      setNewPaymentAmount("");
+      setNewPaymentSenderPhone("");
+      setNotice({
+        kind: "success",
+        message: command.request.method === "CASH"
+          ? "تم تسجيل الدفعة النقدية وربطها بالوردية."
+          : "تم تسجيل الدفعة بانتظار تأكيد الاستلام الفعلي.",
+      });
+    } catch (error) {
+      setNotice({
+        kind: "error",
+        message: "تعذر حسم نتيجة الدفعة. أعد المحاولة بالمفتاح نفسه؛ لا تنشئ دفعة جديدة. " + errorMessage(error),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addPayment = async () => {
+    if (!selectedOrder) return;
+    if (pendingPayment) {
+      await submitPendingPayment(pendingPayment);
+      return;
+    }
+    const amount = Number(newPaymentAmount);
+    const activeAmount = selectedOrder.payments
+      .filter((payment) => payment.status === "CONFIRMED" || payment.status === "PENDING_CONFIRMATION")
+      .reduce((sum, payment) => sum + payment.amount, 0);
+    const balance = Math.max(0, Math.round((selectedOrder.total - activeAmount) * 100) / 100);
+    if (!Number.isFinite(amount) || !/^\d+(\.\d{1,2})?$/.test(newPaymentAmount.trim()) || amount <= 0 || amount > balance) {
+      setNotice({ kind: "error", message: "أدخل مبلغًا موجبًا لا يتجاوز الرصيد المتبقي " + money(balance, selectedOrder.currency) + "." });
+      return;
+    }
+    if (newPaymentMethod === "WALLET" && newPaymentSenderPhone.trim().length > 24) {
+      setNotice({ kind: "error", message: "رقم هاتف مرسل المحفظة يجب ألا يتجاوز 24 حرفًا." });
+      return;
+    }
+    const request: PaymentLine = {
+      method: newPaymentMethod,
+      amount: Math.round(amount * 100) / 100,
+      ...(newPaymentMethod === "WALLET" && newPaymentSenderPhone.trim()
+        ? { senderPhone: newPaymentSenderPhone.trim() }
+        : {}),
+    };
+    const command = { key: crypto.randomUUID(), request };
+    setPendingPayment(command);
+    await submitPendingPayment(command);
+  };
   const confirmPayment = async (paymentId: string) => {
     if (!selectedOrder) return;
     if (!window.confirm("هل تأكدت فعليًا من استلام هذا المبلغ خارج النظام؟")) return;
@@ -232,6 +301,12 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
 
   const confirmedPayments = selectedOrder?.payments.filter((payment) => payment.status === "CONFIRMED") || [];
   const pendingPayments = selectedOrder?.payments.filter((payment) => payment.status === "PENDING_CONFIRMATION") || [];
+  const activePaymentTotal = selectedOrder?.payments
+    .filter((payment) => payment.status === "CONFIRMED" || payment.status === "PENDING_CONFIRMATION")
+    .reduce((sum, payment) => sum + payment.amount, 0) || 0;
+  const remainingBalance = selectedOrder
+    ? Math.max(0, Math.round((selectedOrder.total - activePaymentTotal) * 100) / 100)
+    : 0;
   const canCancel = Boolean(selectedOrder)
     && selectedOrder!.preparationStatus !== "CANCELLED"
     && selectedOrder!.preparationStatus !== "DELIVERED"
@@ -242,6 +317,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
       <div className="panel-heading">
         <div><span className="workspace-kicker">ORDER CONTROL</span><h2>إدارة الطلبات</h2></div>
         <div className="orders-toolbar">
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="ابحث بالاسم أو رقم الطلب…" aria-label="بحث الطلبات" />
           <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="تصفية الطلبات">
             <option value="ALL">كل الطلبات</option>
             <option value="ACTIVE">الطلبات النشطة</option>
@@ -263,6 +339,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 type="button"
                 className={"order-list-item " + (selectedId === order.id ? "selected" : "")}
                 onClick={() => setSelectedId(order.id)}
+                disabled={busy || Boolean(pendingPayment)}
               >
                 <span className="order-list-top">
                   <strong>#{order.orderNumber} · {order.customerName}</strong>
@@ -328,9 +405,31 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 ))}
                 {!selectedOrder.payments.length && <p className="form-hint">لم تُسجل دفعات لهذا الطلب.</p>}
               </div>
-              {selectedOrder.paymentStatus !== "PAID" && selectedOrder.paymentStatus !== "REFUNDED" && (
-                <div className="inline-notice warning">
-                  حالة التحصيل: {selectedOrder.paymentStatus}. يمكن أن يختلف توقيت التسليم عن توقيت التحصيل في طلبات الطاولات والتوصيل. هذه الواجهة لا تدعم بعد إضافة دفعة جديدة بعد إنشاء الطلب؛ لا تعتبر الطلب مسوّى حتى يظهر PAID.
+              {remainingBalance > 0 && selectedOrder.preparationStatus !== "CANCELLED" && selectedOrder.paymentStatus !== "REFUNDED" && (
+                <div className="operation-form-card additional-payment-card">
+                  <h3>تحصيل رصيد متبقٍ</h3>
+                  <p className="form-hint">الرصيد المتبقي: {money(remainingBalance, selectedOrder.currency)}. النقد يتطلب وردية مفتوحة. المحفظة والبطاقة تظلان معلّقتين حتى تأكيد الاستلام خارج النظام.</p>
+                  <div className="form-row">
+                    <label>طريقة الدفع
+                      <select value={newPaymentMethod} onChange={(event) => setNewPaymentMethod(event.target.value as PaymentMethod)} disabled={busy || Boolean(pendingPayment)}>
+                        <option value="CASH">نقدي</option>
+                        <option value="WALLET">محفظة</option>
+                        <option value="BANK_CARD">بطاقة خارجية</option>
+                      </select>
+                    </label>
+                    <label>المبلغ ({selectedOrder.currency})
+                      <input value={newPaymentAmount} onChange={(event) => setNewPaymentAmount(event.target.value)} inputMode="decimal" placeholder={remainingBalance.toFixed(2)} disabled={busy || Boolean(pendingPayment)} />
+                    </label>
+                  </div>
+                  {newPaymentMethod === "WALLET" && (
+                    <label>رقم هاتف المرسل (سجل داخلي فقط)
+                      <input value={newPaymentSenderPhone} onChange={(event) => setNewPaymentSenderPhone(event.target.value)} maxLength={24} inputMode="tel" disabled={busy || Boolean(pendingPayment)} />
+                    </label>
+                  )}
+                  <button className="primary-action" type="button" onClick={() => void addPayment()} disabled={busy}>
+                    {busy ? "جارٍ تسجيل الدفعة…" : pendingPayment ? "إعادة محاولة الدفعة نفسها" : "تسجيل الدفعة"}
+                  </button>
+                  {pendingPayment && <p className="form-hint">يُعاد الطلب بالمفتاح نفسه لمنع تكرار التحصيل. لا تعدّل بيانات الدفعة حتى تُحسم النتيجة.</p>}
                 </div>
               )}
               <div className="order-operations">
