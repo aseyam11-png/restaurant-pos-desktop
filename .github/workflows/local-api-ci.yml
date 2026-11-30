@@ -5,6 +5,7 @@ on:
     branches: [main, "phase-0/**"]
     paths:
       - "services/local-api/**"
+      - "scripts/database/**"
       - ".github/workflows/local-api-ci.yml"
   pull_request:
     paths:
@@ -55,3 +56,13 @@ jobs:
           cache: maven
       - name: Verify migrations, tests and package
         run: mvn --batch-mode --no-transfer-progress -f services/local-api/pom.xml verify
+      - name: Install PostgreSQL client utilities
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Verify backup checksum and clean-database restore
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: restaurant_pos
+          PGPASSWORD: ci-local-api-password
+          PGDATABASE: restaurant_pos
+        run: bash scripts/database/backup-restore-drill.sh
