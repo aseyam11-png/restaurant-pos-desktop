@@ -1,4 +1,5 @@
 package com.restaurantpos.localapi.dining;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import jakarta.validation.constraints.*;
@@ -11,5 +12,6 @@ public final class DiningDtos {
  public record AssignOrderRequest(@NotNull UUID orderId){}
  public record TransferOrderRequest(@NotNull UUID targetTableId){}
  public record ZoneView(UUID id,String name,int sortOrder,boolean active){}
+ public record UnassignedDineInOrderView(UUID id,long orderNumber,String customerName,BigDecimal total,String currency,String preparationStatus,OffsetDateTime createdAt){}
  public record TableView(UUID id,UUID zoneId,String zoneName,int tableNumber,String label,int seats,TableStatus status,UUID activeOrderId,long activeOrderNumber,OffsetDateTime updatedAt){}
 }
