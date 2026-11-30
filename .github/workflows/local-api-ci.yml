@@ -82,18 +82,18 @@ jobs:
           export PGPASSWORD=ci-postgres-admin-password
           test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_legacy_test -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_owned_fixture'")" = "restaurant_pos_migrator"
           test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "f"
-          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE restaurant_pos OWNER restaurant_pos_migrator"
-          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d restaurant_pos <<'SQL'
-          ALTER SCHEMA public OWNER TO restaurant_pos_migrator;
-          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-          GRANT USAGE ON SCHEMA public TO restaurant_pos_runtime;
-          GRANT CONNECT ON DATABASE restaurant_pos TO restaurant_pos_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE restaurant_pos_migrator IN SCHEMA public
-            GRANT SELECT, INSERT, UPDATE ON TABLES TO restaurant_pos_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE restaurant_pos_migrator IN SCHEMA public
-            GRANT USAGE, SELECT ON SEQUENCES TO restaurant_pos_runtime;
-          SQL
           unset PGPASSWORD
+
+          # The exact installer bootstrap creates the integration database and is
+          # executed twice to verify repeatability before Maven tests use it.
+          for attempt in 1 2; do
+            printf '%s\\n' \
+              'postgres' \
+              'ci-postgres-admin-password' \
+              'ci-runtime-password' \
+              'ci-migrator-password' \
+              | POS_DB_NAME=restaurant_pos bash scripts/database/bootstrap-postgres.sh
+          done
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
