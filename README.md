@@ -52,7 +52,7 @@ These are product requirements. Only features identified in the implementation s
 
 ## Database setup
 
-Install PostgreSQL separately and create the non-superuser app role with the bootstrap scripts under `scripts/database`. The current app accepts loopback PostgreSQL connections only. PostgreSQL is not bundled into the installer. One application DB identity is still used for both runtime and Flyway; separate least-privilege roles and migration credentials are required. Multi-terminal LAN support is not implemented.
+Install PostgreSQL separately and run the bootstrap script under `scripts/database` to create separate non-superuser roles: `restaurant_pos_runtime` for DML and `restaurant_pos_migrator` for Flyway/DDL. The app accepts loopback PostgreSQL connections only; PostgreSQL itself is not bundled. Existing objects are reassigned from the legacy `restaurant_pos` role and that legacy login is disabled. Multi-terminal LAN support is not implemented.
 
 See:
 - [Local PostgreSQL setup](docs/operations/local-database-setup.md)
