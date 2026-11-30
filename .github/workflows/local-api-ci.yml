@@ -87,7 +87,7 @@ jobs:
           # The exact installer bootstrap creates the integration database and is
           # executed twice to verify repeatability before Maven tests use it.
           for attempt in 1 2; do
-            printf '%s\\n' \
+            printf '%s\n' \
               'postgres' \
               'ci-postgres-admin-password' \
               'ci-runtime-password' \
