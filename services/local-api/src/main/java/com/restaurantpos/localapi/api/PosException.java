@@ -26,6 +26,10 @@ public final class PosException extends RuntimeException {
         return new PosException(HttpStatus.CONFLICT, code, "Operation conflict", message);
     }
 
+    public static PosException forbidden(String message) {
+        return new PosException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Permission denied", message);
+    }
+
     public static PosException badRequest(String code, String message) {
         return new PosException(HttpStatus.BAD_REQUEST, code, "Invalid request", message);
     }
