@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.restaurantpos.localapi.api.PosException;
+import com.restaurantpos.localapi.auth.CurrentActor;
 import com.restaurantpos.localapi.orders.OrderDtos.PrintJobView;
 import com.restaurantpos.localapi.orders.OrderService;
 import com.restaurantpos.localapi.settings.StoreSettingsService;
@@ -39,6 +40,77 @@ public class PrinterService {
     public List<PrinterView> listPrinters() {
         return transport.listPrinters();
     }
+
+    public PrinterSettingsView printerSettings() {
+        List<PrinterView> available = transport.listPrinters();
+        String defaultName = available.stream()
+            .filter(PrinterView::defaultPrinter)
+            .map(PrinterView::name)
+            .findFirst()
+            .orElseGet(() -> available.stream().findFirst().map(PrinterView::name).orElse(null));
+
+        var saved = jdbc.query(
+            "SELECT document_type, printer_name, paper_width_mm FROM printer_settings",
+            rs -> {
+                java.util.Map<String, PrinterProfile> result = new java.util.HashMap<>();
+                while (rs.next()) {
+                    result.put(rs.getString("document_type"), new PrinterProfile(
+                        rs.getString("printer_name"),
+                        rs.getInt("paper_width_mm")
+                    ));
+                }
+                return result;
+            }
+        );
+        PrinterProfile defaultProfile = defaultName == null ? null : new PrinterProfile(defaultName, 80);
+        return new PrinterSettingsView(
+            saved.getOrDefault("CUSTOMER_ORDER", defaultProfile),
+            saved.getOrDefault("KITCHEN_TICKET", defaultProfile)
+        );
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public PrinterSettingsView updatePrinterSettings(UpdatePrinterSettingsRequest request) {
+        String role = CurrentActor.role();
+        if (!"OWNER".equals(role) && !"MANAGER".equals(role)) {
+            throw PosException.forbidden("Only the owner or a manager can change printer defaults.");
+        }
+        if (request == null || request.customerReceipt() == null || request.kitchenTicket() == null) {
+            throw PosException.badRequest("INVALID_PRINTER_SETTINGS", "Both customer receipt and kitchen ticket printer profiles are required.");
+        }
+        validatePrinterProfile(request.customerReceipt());
+        validatePrinterProfile(request.kitchenTicket());
+
+        savePrinterProfile("CUSTOMER_ORDER", request.customerReceipt());
+        savePrinterProfile("KITCHEN_TICKET", request.kitchenTicket());
+        return printerSettings();
+    }
+
+    private void validatePrinterProfile(PrinterProfile profile) {
+        JavaxPrintTransport.validateWidth(profile.paperWidthMm());
+        boolean installed = transport.listPrinters().stream()
+            .anyMatch(printer -> printer.name().equals(profile.printerName()));
+        if (!installed) {
+            throw PosException.badRequest(
+                "PRINTER_NOT_AVAILABLE",
+                "The selected printer is not currently registered with the operating system."
+            );
+        }
+    }
+
+    private void savePrinterProfile(String documentType, PrinterProfile profile) {
+        jdbc.update("""
+            INSERT INTO printer_settings(document_type, printer_name, paper_width_mm, updated_at, updated_by)
+            VALUES (?, ?, ?, now(), ?)
+            ON CONFLICT (document_type)
+            DO UPDATE SET
+                printer_name = EXCLUDED.printer_name,
+                paper_width_mm = EXCLUDED.paper_width_mm,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by
+            """, documentType, profile.printerName(), profile.paperWidthMm(), CurrentActor.name());
+    }
+
 
     public PrinterTestResult testPrinter(PrinterTestRequest request) {
         JavaxPrintTransport.validateWidth(request.paperWidthMm());
