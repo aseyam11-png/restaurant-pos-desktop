@@ -31,9 +31,10 @@
       "icons/icon.ico",
       "icons/icon.icns"
     ],
-    "resources": [
-      "../resources/restaurant-pos-local-api.jar"
-    ],
+    "resources": {
+      "../resources/restaurant-pos-local-api.jar": "restaurant-pos-local-api.jar",
+      "../resources/jre/": "jre/"
+    },
     "targets": [
       "nsis",
       "dmg"
