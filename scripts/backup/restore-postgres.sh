@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+: "${POS_RESTORE_DATABASE_URL:?Set POS_RESTORE_DATABASE_URL to a separately created empty restore database}"
+: "${POS_BACKUP_FILE:?Set POS_BACKUP_FILE to the encrypted backup file}"
+: "${POS_BACKUP_GPG_RECIPIENT:?Set POS_BACKUP_GPG_RECIPIENT to the GPG key identifier available in the restore keyring}"
+: "${POS_RESTORE_CONFIRM:?Set POS_RESTORE_CONFIRM=RESTORE_TO_NEW_EMPTY_DATABASE after verifying the target}"
+
+[[ "$POS_RESTORE_CONFIRM" == "RESTORE_TO_NEW_EMPTY_DATABASE" ]] || { echo "Restore confirmation value is invalid." >&2; exit 2; }
+[[ -f "$POS_BACKUP_FILE" ]] || { echo "Backup file does not exist." >&2; exit 2; }
+[[ -f "${POS_BACKUP_FILE}.sha256" ]] || { echo "Backup checksum manifest is missing." >&2; exit 2; }
+
+for command in gpg sha256sum pg_restore psql mktemp; do
+  command -v "$command" >/dev/null 2>&1 || { echo "Missing required command: $command" >&2; exit 127; }
+done
+
+(cd "$(dirname "$POS_BACKUP_FILE")" && sha256sum --check "$(basename "${POS_BACKUP_FILE}.sha256")")
+tmp_archive="$(mktemp "${TMPDIR:-/tmp}/restaurant-pos-restore.XXXXXX.dump")"
+trap 'rm -f -- "$tmp_archive"' EXIT
+gpg --batch --output "$tmp_archive" --decrypt "$POS_BACKUP_FILE"
+pg_restore --list "$tmp_archive" >/dev/null
+
+table_count="$(psql "$POS_RESTORE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')")"
+[[ "$table_count" =~ ^[0-9]+$ ]] || { echo "Could not verify target database contents." >&2; exit 3; }
+[[ "$table_count" == "0" ]] || { echo "Restore target is not empty; refusing to overwrite data." >&2; exit 3; }
+
+pg_restore --dbname "$POS_RESTORE_DATABASE_URL" --no-owner --no-privileges --exit-on-error --single-transaction "$tmp_archive"
+echo "Restore completed into the verified empty target database."
