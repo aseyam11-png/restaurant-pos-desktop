@@ -90,6 +90,28 @@ jobs:
       - name: Build unsigned native installer
         working-directory: apps/desktop
         run: npx tauri build --bundles ${{ matrix.bundle }}
+      - name: Launch native desktop process smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $binary = Join-Path $PWD "apps/desktop/src-tauri/target/release/restaurant-pos.exe"
+          $process = Start-Process -FilePath $binary -PassThru
+          Start-Sleep -Seconds 5
+          if ($process.HasExited) { throw "Restaurant POS exited during native process launch smoke." }
+          Stop-Process -Id $process.Id -Force
+      - name: Launch native desktop process smoke
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ./apps/desktop/src-tauri/target/release/restaurant-pos > /tmp/restaurant-pos-launch.log 2>&1 &
+          app_pid=$!
+          sleep 5
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            cat /tmp/restaurant-pos-launch.log
+            exit 1
+          fi
+          kill "$app_pid"
+          wait "$app_pid" || true
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v4
         with:
