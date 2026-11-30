@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
+    fs::{self, OpenOptions},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::Duration,
@@ -63,6 +65,52 @@ fn generate_local_token() -> String {
     hex::encode(bytes)
 }
 
+fn bundled_java_path(resource_dir: &Path, is_windows: bool) -> PathBuf {
+    let executable = if is_windows { "java.exe" } else { "java" };
+    resource_dir.join("jre").join("bin").join(executable)
+}
+
+fn resolve_java_binary(resource_dir: &Path) -> Result<PathBuf, String> {
+    let bundled = bundled_java_path(resource_dir, cfg!(windows));
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+
+    // Developer runs may use a locally installed Java runtime. Release builds
+    // must never silently depend on a machine-wide Java installation.
+    if cfg!(debug_assertions) {
+        return Ok(std::env::var_os("POS_JAVA_BIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "java.exe" } else { "java" })));
+    }
+
+    Err("The bundled Java 21 runtime is missing. Reinstall the application package.".to_string())
+}
+
+fn open_local_api_logs(app: &AppHandle) -> Result<(Stdio, Stdio), String> {
+    const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+    let log_directory = app.path().app_log_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&log_directory).map_err(|error| format!("Could not create the local API log directory: {error}"))?;
+    let log_path = log_directory.join("local-api.log");
+    let previous_log_path = log_directory.join("local-api.log.1");
+
+    if log_path.metadata().map(|metadata| metadata.len() > MAX_LOG_BYTES).unwrap_or(false) {
+        if previous_log_path.exists() {
+            fs::remove_file(&previous_log_path).map_err(|error| format!("Could not rotate the previous local API log: {error}"))?;
+        }
+        fs::rename(&log_path, &previous_log_path).map_err(|error| format!("Could not rotate the local API log: {error}"))?;
+    }
+
+    let stdout = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|error| format!("Could not open the local API log file: {error}"))?;
+    let stderr = stdout.try_clone().map_err(|error| format!("Could not duplicate the local API log handle: {error}"))?;
+    Ok((Stdio::from(stdout), Stdio::from(stderr)))
+}
+
 fn start_local_api(
     app: &AppHandle,
     token: &str,
@@ -75,7 +123,8 @@ fn start_local_api(
         return Err("The packaged local API JAR is missing from the application resources.".to_string());
     }
 
-    let java_binary = std::env::var("POS_JAVA_BIN").unwrap_or_else(|_| "java".to_string());
+    let java_binary = resolve_java_binary(&resource_dir)?;
+    let (stdout, stderr) = open_local_api_logs(app)?;
     Command::new(java_binary)
         .arg("-jar")
         .arg(jar_path)
@@ -90,8 +139,8 @@ fn start_local_api(
         .env("POS_DB_PASSWORD", &database.password)
         .env("POS_CURRENCY", std::env::var("POS_CURRENCY").unwrap_or_else(|_| "ILS".to_string()))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
         .spawn()
         .map_err(|error| format!("Could not start the local API process: {error}"))
 }
@@ -497,5 +546,18 @@ mod database_config_tests {
         assert!(validate_database_config(
             "127.0.0.1", 5432, "restaurant_pos", "restaurant_pos", ""
         ).is_err());
+    }
+
+    #[test]
+    fn bundled_java_path_is_stable_for_windows_and_unix() {
+        use std::path::PathBuf;
+        assert_eq!(
+            super::bundled_java_path(std::path::Path::new("resources"), true),
+            PathBuf::from("resources/jre/bin/java.exe")
+        );
+        assert_eq!(
+            super::bundled_java_path(std::path::Path::new("resources"), false),
+            PathBuf::from("resources/jre/bin/java")
+        );
     }
 }
