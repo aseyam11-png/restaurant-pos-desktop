@@ -34,7 +34,7 @@ These are product requirements. Only features identified in the implementation s
 - The desktop cashier flow supports product/category browsing, search, cart quantity changes, cashier-entered prices, customer/order type, split-payment drafts, and saving orders.
 - Order management supports filtering, lifecycle updates, audited cancellation/refund, manager confirmation of external payments, later balance collection with idempotency, and explicit reprint jobs.
 - Manager-only financial actions are enforced by the local API, not merely hidden in navigation.
-- Local printer enumeration, receipt formatting, OS-spooler dispatch, and a test-page endpoint are implemented. This uses the installed OS printer driver; it is not a raw ESC/POS implementation.
+- Local printer enumeration and two separate durable print flows are implemented: the customer receipt shows item names/line amounts without quantity or unit price; the kitchen ticket shows item names/quantities without prices. The kitchen ticket is dispatched only after the customer receipt is accepted by the OS spooler. This uses the installed OS printer driver; it is not a raw ESC/POS implementation.
 - Encrypted PostgreSQL custom-format backup/restore under `scripts/backup`, with GPG encryption, SHA-256 verification, and a CI restore-to-empty-database drill. Legacy plaintext backup entry points under `scripts/database` are disabled; legacy restore entry points are gated for historical imports only.
 - k6 concurrent cashier API smoke test; manual and scheduled runs are available.
 - Ed25519 license envelope verification, vendor-side signing scripts, and optional enforcement flag.
