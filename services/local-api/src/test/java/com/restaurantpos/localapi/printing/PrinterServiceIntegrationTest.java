@@ -4,8 +4,11 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.time.OffsetDateTime;
 
 import com.restaurantpos.localapi.api.PosException;
+import com.restaurantpos.localapi.auth.AuthDtos.CurrentUser;
+import com.restaurantpos.localapi.auth.CurrentActor;
 import com.restaurantpos.localapi.catalog.CatalogDtos.CreateCategoryRequest;
 import com.restaurantpos.localapi.catalog.CatalogDtos.CreateProductRequest;
 import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
@@ -94,6 +97,44 @@ class PrinterServiceIntegrationTest {
             jdbc.update("DELETE FROM products WHERE id = ?", product.id());
             jdbc.update("DELETE FROM categories WHERE id = ?", category.id());
         }
+    }
+
+    @Test
+    void managerCanSaveSeparatePrinterProfilesButCashierCannotChangeThem() {
+        var manager = new CurrentUser(
+            UUID.randomUUID(), "manager", "Manager", "MANAGER",
+            OffsetDateTime.now().plusHours(1), false
+        );
+        CurrentActor.set(manager);
+        try {
+            var saved = printer.updatePrinterSettings(new PrinterDtos.UpdatePrinterSettingsRequest(
+                new PrinterDtos.PrinterProfile("Test Printer", 58),
+                new PrinterDtos.PrinterProfile("Test Printer", 80)
+            ));
+            assertEquals(58, saved.customerReceipt().paperWidthMm());
+            assertEquals(80, saved.kitchenTicket().paperWidthMm());
+            assertEquals("Test Printer", saved.customerReceipt().printerName());
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM printer_settings", Integer.class));
+        } finally {
+            CurrentActor.clear();
+        }
+
+        CurrentActor.set(new CurrentUser(
+            UUID.randomUUID(), "cashier", "Cashier", "CASHIER",
+            OffsetDateTime.now().plusHours(1), false
+        ));
+        try {
+            assertThrows(PosException.class, () -> printer.updatePrinterSettings(
+                new PrinterDtos.UpdatePrinterSettingsRequest(
+                    new PrinterDtos.PrinterProfile("Test Printer", 80),
+                    new PrinterDtos.PrinterProfile("Test Printer", 58)
+                )
+            ));
+        } finally {
+            CurrentActor.clear();
+        }
+        assertEquals(58, printer.printerSettings().customerReceipt().paperWidthMm());
+        assertEquals(80, printer.printerSettings().kitchenTicket().paperWidthMm());
     }
 
     private String printStatus(UUID id) {
