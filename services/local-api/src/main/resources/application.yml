@@ -38,6 +38,10 @@ pos:
   currency: ${POS_CURRENCY:ILS}
   security:
     local-token: ${POS_LOCAL_TOKEN:}
+  license:
+    public-key: ${POS_LICENSE_PUBLIC_KEY:}
+    file: ${POS_LICENSE_FILE:}
+    enforce: ${POS_LICENSE_ENFORCE:false}
   cors:
     allowed-origins:
       - tauri://localhost
