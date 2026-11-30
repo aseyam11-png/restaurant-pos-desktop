@@ -58,29 +58,42 @@ class PrinterServiceIntegrationTest {
             UUID.class, order.id()
         );
 
-        assertThrows(PosException.class, () -> printer.dispatch(
-            kitchenJobId, new DispatchPrintRequest("Test Printer", 80)
-        ));
-        assertEquals("QUEUED", printStatus(kitchenJobId));
-        assertEquals(0, transport.printedDocuments().size());
+        try {
+            assertThrows(PosException.class, () -> printer.dispatch(
+                kitchenJobId, new DispatchPrintRequest("Test Printer", 80)
+            ));
+            assertEquals("QUEUED", printStatus(kitchenJobId));
+            assertEquals(0, transport.printedDocuments().size());
 
-        var customerResult = printer.dispatch(
-            customerJobId, new DispatchPrintRequest("Test Printer", 80)
-        );
-        assertEquals("DISPATCHED", customerResult.status());
-        assertTrue(transport.printedDocuments().get(0).contains("فاتورة بيع"));
-        assertFalse(String.join("\n", transport.printedDocuments().get(0)).contains("1 piece"));
+            var customerResult = printer.dispatch(
+                customerJobId, new DispatchPrintRequest("Test Printer", 80)
+            );
+            assertEquals("DISPATCHED", customerResult.status());
+            assertTrue(transport.printedDocuments().get(0).contains("فاتورة بيع"));
+            assertFalse(String.join("\n", transport.printedDocuments().get(0)).contains("1 piece"));
 
-        var kitchenResult = printer.dispatch(
-            kitchenJobId, new DispatchPrintRequest("Test Printer", 80)
-        );
-        assertEquals("DISPATCHED", kitchenResult.status());
-        List<String> kitchenTicket = transport.printedDocuments().get(1);
-        String renderedKitchenTicket = String.join("\\n", kitchenTicket);
-        assertTrue(renderedKitchenTicket.contains("تذكرة المطبخ"));
-        assertTrue(renderedKitchenTicket.contains("1 piece"));
-        assertFalse(renderedKitchenTicket.contains("6.00"));
-        assertFalse(renderedKitchenTicket.contains("ILS"));
+            var kitchenResult = printer.dispatch(
+                kitchenJobId, new DispatchPrintRequest("Test Printer", 80)
+            );
+            assertEquals("DISPATCHED", kitchenResult.status());
+            List<String> kitchenTicket = transport.printedDocuments().get(1);
+            String renderedKitchenTicket = String.join("\n", kitchenTicket);
+            assertTrue(renderedKitchenTicket.contains("تذكرة المطبخ"));
+            assertTrue(renderedKitchenTicket.contains("1 piece"));
+            assertFalse(renderedKitchenTicket.contains("6.00"));
+            assertFalse(renderedKitchenTicket.contains("ILS"));
+        } finally {
+            jdbc.update("DELETE FROM print_jobs WHERE order_id = ?", order.id());
+            jdbc.update("DELETE FROM order_lines WHERE order_id = ?", order.id());
+            jdbc.update("DELETE FROM payment_refunds WHERE order_id = ?", order.id());
+            jdbc.update("DELETE FROM payments WHERE order_id = ?", order.id());
+            jdbc.update("DELETE FROM order_idempotency WHERE order_id = ?", order.id());
+            jdbc.update("DELETE FROM audit_events WHERE aggregate_id = ?", order.id());
+            jdbc.update("DELETE FROM outbox_events WHERE aggregate_id = ?", order.id());
+            jdbc.update("DELETE FROM orders WHERE id = ?", order.id());
+            jdbc.update("DELETE FROM products WHERE id = ?", product.id());
+            jdbc.update("DELETE FROM categories WHERE id = ?", category.id());
+        }
     }
 
     private String printStatus(UUID id) {
