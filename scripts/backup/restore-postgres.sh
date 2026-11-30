@@ -25,9 +25,10 @@ else
 fi
 [[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Backup checksum verification failed." >&2; exit 3; }
 
-tmp_archive="$(mktemp "${TMPDIR:-/tmp}/restaurant-pos-restore.XXXXXX")"
-trap 'rm -f -- "$tmp_archive"' EXIT
-gpg --batch --output "$tmp_archive" --decrypt "$POS_BACKUP_FILE"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/restaurant-pos-restore.XXXXXX")"
+tmp_archive="${tmp_dir}/backup.dump"
+trap 'rm -rf -- "$tmp_dir"' EXIT
+gpg --batch --yes --output "$tmp_archive" --decrypt "$POS_BACKUP_FILE"
 pg_restore --list "$tmp_archive" >/dev/null
 
 table_count="$(psql "$POS_RESTORE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')")"
