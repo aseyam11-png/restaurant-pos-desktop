@@ -81,7 +81,7 @@ function allowedPages(role: AuthSession["role"]): Set<PageId> {
       "purchases", "expenses", "inventory", "reports", "printers", "staff",
     ]);
   }
-  return new Set<PageId>(["cashier", "orders", "cash", "printers"]);
+  return new Set<PageId>(["cashier", "orders", "cash"]);
 }
 
 function roleName(role: AuthSession["role"]) {
