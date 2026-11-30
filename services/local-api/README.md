@@ -60,7 +60,7 @@ All /api/v1/** calls require X-POS-Local-Token. Protected business endpoints als
 - The desktop navigation now wires cashier, orders, catalog, operations, dining, delivery, inventory, reports, staff, printer, and store settings pages to the local API. This is an integrated engineering build; individual workflows and reports still require end-to-end acceptance testing.
 - PostgreSQL is a separate install prerequisite. The installer does not bundle the database.
 - The app connects only to a local loopback PostgreSQL instance; LAN terminals and secure device enrollment are not implemented.
-- Database bootstrap and the desktop credential vault now separate the DML-only runtime account from the schema-owning Flyway account. CI validates that the runtime role cannot execute DDL; test a copy of each supported prior customer database before commercial migration.
+- Database bootstrap and the desktop credential vault separate the runtime account from the schema-owning Flyway account. The runtime role is limited to SELECT/INSERT/UPDATE and sequence reads; it cannot DELETE application records or execute DDL. CI verifies these denials; test a copy of each supported prior customer database before commercial migration.
 - No real printer was connected to CI. OS-spooler handoff and physical paper output remain separate acceptance gates.
 - The official scripts under `scripts/backup` use GPG encryption and SHA-256 manifest verification. The store must configure an appropriate recipient key, off-site copy, retention policy, and a real restore drill before production use.
 - Performance smoke results from GitHub-hosted runners are regression signals, not target-hardware benchmarks.
