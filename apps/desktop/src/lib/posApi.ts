@@ -295,6 +295,7 @@ export interface StaffUser {
   displayName: string;
   role: "MANAGER" | "CASHIER";
   active: boolean;
+  mustChangePassword: boolean;
   createdAt: string;
 }
 
@@ -366,6 +367,18 @@ export const posApi = {
     apiRequest<StoreSettings>("PUT", "/api/v1/settings/store", body),
 
   categories: () => apiRequest<Category[]>("GET", "/api/v1/catalog/categories"),
+  createCategory: (body: { name: string; sortOrder?: number }) =>
+    apiRequest<Category>("POST", "/api/v1/catalog/categories", body),
+  createProduct: (body: {
+    categoryId: string;
+    name: string;
+    unit: string;
+    pricingMode: PricingMode;
+    price: number | null;
+    stockTracked: boolean;
+  }) => apiRequest<Product>("POST", "/api/v1/catalog/products", body),
+  deactivateProduct: (id: string) =>
+    apiRequest<null>("PATCH", `/api/v1/catalog/products/${encodeURIComponent(id)}/deactivate`),
   products: (query = "") => apiRequest<Product[]>(
     "GET",
     `/api/v1/catalog/products${query ? `?query=${encodeURIComponent(query)}` : ""}`,
