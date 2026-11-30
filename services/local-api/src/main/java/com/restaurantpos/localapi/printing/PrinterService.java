@@ -92,6 +92,21 @@ public class PrinterService {
             if ("CANCELLED".equals(locked.status())) {
                 throw PosException.conflict("PRINT_JOB_CANCELLED", "The order was cancelled before this ticket was sent to the printer.");
             }
+            if ("KITCHEN_TICKET".equals(locked.documentType())) {
+                Long customerReceiptDispatched = jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM print_jobs
+                    WHERE order_id = ?
+                      AND document_type = 'CUSTOMER_ORDER'
+                      AND status = 'DISPATCHED'
+                    """, Long.class, locked.orderId());
+                if (customerReceiptDispatched == null || customerReceiptDispatched == 0) {
+                    throw PosException.conflict(
+                        "CUSTOMER_RECEIPT_REQUIRED",
+                        "Send the customer receipt to the operating-system spooler before dispatching the kitchen ticket."
+                    );
+                }
+            }
             if (!"QUEUED".equals(locked.status()) && !"FAILED".equals(locked.status())) {
                 throw PosException.conflict(
                     "PRINT_JOB_NOT_RETRYABLE",
