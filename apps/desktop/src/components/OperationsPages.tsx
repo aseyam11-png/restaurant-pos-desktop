@@ -348,11 +348,12 @@ export function CashPage({ enabled, currency, canManage, onChanged }: PageProps 
           <button className="primary-action" onClick={() => void close()} disabled={!enabled || busy}>إغلاق الوردية</button>
         </div>
       </div>}
-      {canManage && <div className="panel-subheading"><h3>دفتر حركات الصندوق</h3><span>{movements.length} حركة</span></div>
+      {canManage && <>
+      <div className="panel-subheading"><h3>دفتر حركات الصندوق</h3><span>{movements.length} حركة</span></div>
       <div className="table-scroll"><table><thead><tr><th>التاريخ</th><th>الحركة</th><th>الوصف</th><th>الاتجاه</th><th>المبلغ</th></tr></thead><tbody>
         {movements.map((movement) => <tr key={movement.id}><td>{new Date(movement.createdAt).toLocaleString("ar-PS")}</td><td>{movement.movementType}</td><td>{movement.description || "—"}</td><td>{movement.direction === "IN" ? "داخل" : "خارج"}</td><td className={movement.direction === "IN" ? "money-in" : "money-out"}>{movement.direction === "IN" ? "+" : "−"}{money(movement.amount, shift.currency)}</td></tr>)}
         {!movements.length && <tr><td colSpan={5} className="empty-table">لا توجد حركات بعد.</td></tr>}
-      </tbody></table></div>}
+      </tbody></table></div></>}
     </>}
   </section>;
 }
