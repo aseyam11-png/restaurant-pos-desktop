@@ -24,6 +24,16 @@ public class PrinterController {
         return service.listPrinters();
     }
 
+    @GetMapping("/settings")
+    public PrinterSettingsView settings() {
+        return service.printerSettings();
+    }
+
+    @PutMapping("/settings")
+    public PrinterSettingsView updateSettings(@Valid @RequestBody UpdatePrinterSettingsRequest request) {
+        return service.updatePrinterSettings(request);
+    }
+
     @PostMapping("/test")
     public PrinterTestResult test(@Valid @RequestBody PrinterTestRequest request) {
         return service.testPrinter(request);
