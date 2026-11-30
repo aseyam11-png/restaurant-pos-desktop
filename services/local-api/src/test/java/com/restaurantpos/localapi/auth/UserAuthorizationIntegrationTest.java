@@ -5,7 +5,12 @@ import java.util.UUID;
 
 import tools.jackson.databind.ObjectMapper;
 import com.restaurantpos.localapi.auth.AuthDtos.*;
+import com.restaurantpos.localapi.catalog.CatalogDtos.CreateCategoryRequest;
+import com.restaurantpos.localapi.catalog.CatalogDtos.CreateProductRequest;
+import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
+import com.restaurantpos.localapi.catalog.CatalogService;
 import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
+import com.restaurantpos.localapi.orders.OrderDtos;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +33,7 @@ class UserAuthorizationIntegrationTest {
     @Autowired private MockMvc mvc;
     @Autowired private ObjectMapper mapper;
     @Autowired private AuthService auth;
+    @Autowired private CatalogService catalog;
     @Autowired private JdbcTemplate jdbc;
 
     @Test
@@ -57,6 +63,13 @@ class UserAuthorizationIntegrationTest {
         mvc.perform(get("/api/v1/users")
             .header("X-POS-Local-Token", "integration-test-token")
             .header("Authorization", "Bearer " + token))
+            .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/v1/catalog/categories")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new CreateCategoryRequest("Forbidden Category", 0))))
             .andExpect(status().isForbidden());
 
         mvc.perform(post("/api/v1/purchases")
@@ -96,6 +109,64 @@ class UserAuthorizationIntegrationTest {
         );
         assertEquals("Authenticated Cashier", openedBy);
         assertNotEquals("Forged Owner", openedBy);
+
+        var category = catalog.createCategory(new CreateCategoryRequest("Audit " + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Wallet audit item", "piece", PricingMode.FIXED,
+            new BigDecimal("7.00"), false
+        ));
+        String customerName = "Audit Customer " + UUID.randomUUID();
+        var orderRequest = new OrderDtos.CreateOrderRequest(
+            customerName,
+            OrderDtos.OrderType.TAKEAWAY,
+            java.util.List.of(new OrderDtos.OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            "ILS",
+            java.util.List.of(new OrderDtos.PaymentRequest(
+                OrderDtos.PaymentMethod.WALLET, new BigDecimal("7.00"), "0590000000"
+            ))
+        );
+
+        mvc.perform(post("/api/v1/orders")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(orderRequest)))
+            .andExpect(status().isCreated());
+
+        UUID orderId = jdbc.queryForObject(
+            "SELECT id FROM orders WHERE customer_name = ?",
+            UUID.class,
+            customerName
+        );
+        UUID paymentId = jdbc.queryForObject(
+            "SELECT id FROM payments WHERE order_id = ? AND status = 'PENDING_CONFIRMATION'",
+            UUID.class,
+            orderId
+        );
+
+        mvc.perform(post("/api/v1/orders/" + orderId + "/payments/" + paymentId + "/confirm")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new OrderDtos.ConfirmPaymentRequest("Forged Owner"))))
+            .andExpect(status().isOk());
+
+        String confirmedBy = jdbc.queryForObject(
+            "SELECT confirmed_by FROM payments WHERE id = ?",
+            String.class,
+            paymentId
+        );
+        String paymentAuditActor = jdbc.queryForObject(
+            "SELECT actor FROM audit_events WHERE aggregate_id = ? AND event_type = 'PAYMENT_CONFIRMED'",
+            String.class,
+            orderId
+        );
+        assertEquals("Authenticated Cashier", confirmedBy);
+        assertEquals("Authenticated Cashier", paymentAuditActor);
+        assertNotEquals("Forged Owner", confirmedBy);
     }
     @Test
     void temporaryPasswordMustBeChangedBeforeProtectedEndpointsAreAvailable() throws Exception {
