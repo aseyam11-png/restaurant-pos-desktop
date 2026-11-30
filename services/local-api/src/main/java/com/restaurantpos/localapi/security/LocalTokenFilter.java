@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import com.restaurantpos.localapi.auth.AuthDtos.CurrentUser;
 import com.restaurantpos.localapi.auth.AuthService;
 import com.restaurantpos.localapi.auth.CurrentActor;
+import com.restaurantpos.localapi.licensing.LicenseService;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -22,13 +23,16 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class LocalTokenFilter extends OncePerRequestFilter {
     private final String configuredToken;
     private final AuthService authService;
+    private final LicenseService licenseService;
 
     public LocalTokenFilter(
         @Value("${pos.security.local-token:}") String configuredToken,
-        AuthService authService
+        AuthService authService,
+        LicenseService licenseService
     ) {
         this.configuredToken = configuredToken == null ? "" : configuredToken.trim();
         this.authService = authService;
+        this.licenseService = licenseService;
     }
 
     @Override
@@ -62,9 +66,16 @@ public class LocalTokenFilter extends OncePerRequestFilter {
         }
 
         String path = request.getRequestURI();
-        if (isPublicAuthenticationEndpoint(request.getMethod(), path)) {
+        if (isPublicLocalEndpoint(request.getMethod(), path)) {
             CurrentActor.clear();
             filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (licenseService.enforcementRequired()
+            && !"VALID".equals(licenseService.status().state())) {
+            writeError(response, HttpServletResponse.SC_FORBIDDEN,
+                "LICENSE_REQUIRED", "A valid signed license is required to use this feature.");
             return;
         }
 
@@ -97,8 +108,11 @@ public class LocalTokenFilter extends OncePerRequestFilter {
         }
     }
 
-    private static boolean isPublicAuthenticationEndpoint(String method, String path) {
-        return ("GET".equalsIgnoreCase(method) && "/api/v1/auth/setup-status".equals(path))
+    private static boolean isPublicLocalEndpoint(String method, String path) {
+        return ("GET".equalsIgnoreCase(method) && (
+                "/api/v1/auth/setup-status".equals(path)
+                || "/api/v1/license/status".equals(path)
+            ))
             || ("POST".equalsIgnoreCase(method) && (
                 "/api/v1/auth/bootstrap".equals(path) || "/api/v1/auth/login".equals(path)
             ));
