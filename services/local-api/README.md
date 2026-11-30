@@ -1,25 +1,25 @@
 # Restaurant POS Local API
 
-Spring Boot service that owns catalog validation, order creation, payment and cash ledgers, audit history, and the durable customer-print queue. The desktop UI must never connect directly to PostgreSQL.
+Spring Boot service that owns catalog validation, order creation, payment and cash ledgers, audit history, and durable customer-receipt/kitchen-ticket queues. The desktop UI must never connect directly to PostgreSQL.
 
 ## Implemented API slices
 
 - Local-token guard and persisted user sessions; password hashing, temporary-password change, account lockout, and role checks.
 - Product/category catalog with fixed and cashier-entered pricing.
 - Order creation with server-side BigDecimal totals, server-configured tax, immutable order-line snapshots, and idempotency.
-- Separate preparation/payment status transitions, cancellation, refunds, wallet confirmation, audit events, outbox events, and durable print-job creation.
+- Separate preparation/payment status transitions, cancellation, refunds, wallet confirmation, audit events, outbox events, and durable customer-receipt plus kitchen-ticket creation in the order transaction.
 - Inventory movements and balance control; dining zones/tables; delivery riders and assignment.
 - Cash shifts and movements, purchases, supplier payments, expenses, and sales reports.
 - Store currency/tax/business identity settings.
-- OS printer discovery through Java Print Service, thermal receipt formatting for 58 mm/80 mm, test-page dispatch, and print-job dispatch.
+- OS printer discovery through Java Print Service, customer receipt and kitchen-ticket formatting for 58 mm/80 mm, test-page dispatch, and print-job dispatch. Customer receipts omit quantity and unit price; kitchen tickets contain item/quantity only. Kitchen dispatch requires the customer receipt spooler handoff first.
 - Ed25519 signed offline license verification. Enforcement is opt-in via POS_LICENSE_ENFORCE and defaults off in development.
 - PostgreSQL schema managed by Flyway.
 
 ## Important operating semantics
 
-- A queued print job is not a printed receipt. DISPATCHED means the OS printing API accepted the submission; it is not proof that paper physically emerged.
+- Each accepted order queues a customer receipt and a kitchen ticket transactionally. A queued print job is not a printed document. DISPATCHED means the OS printing API accepted the submission; it is not proof that paper physically emerged.
 - The printer adapter uses the currently installed Windows/macOS printer driver. It does not send raw ESC/POS commands or handle printer-specific cutters, drawers, sensors, logos, or barcode features.
-- A DISPATCHED print job is not automatically retried because physical output may be unknown. Use an explicit reprint after checking the printer.
+- A DISPATCHED print job is not automatically retried because physical output may be unknown. Use an explicit reprint after checking the printer. Cancelling an order before dispatch marks queued/failed jobs CANCELLED; already dispatched jobs remain as audit evidence.
 - A thermal test page is available at POST /api/v1/printing/test. Real printer models, drivers, paper feed, Arabic output, and out-of-paper behavior must be physically verified.
 - The licence verifier only validates a signed payload and expiry against a configured public key. No vendor key, billing, renewals, revocation, device binding, grace-period policy, or trusted-clock control is included in this branch.
 
@@ -57,10 +57,10 @@ All /api/v1/** calls require X-POS-Local-Token. Protected business endpoints als
 
 ## Release limitations
 
-- The React App.tsx is still the Phase 0 shell and does not yet wire all UI components into a complete cashier route/navigation flow.
+- The desktop navigation now wires cashier, orders, catalog, operations, dining, delivery, inventory, reports, staff, printer, and store settings pages to the local API. This is an integrated engineering build; individual workflows and reports still require end-to-end acceptance testing.
 - PostgreSQL is a separate install prerequisite. The installer does not bundle the database.
 - The app connects only to a local loopback PostgreSQL instance; LAN terminals and secure device enrollment are not implemented.
 - Database runtime/migrator role separation is still required before commercial use.
 - No real printer was connected to CI. OS-spooler handoff and physical paper output remain separate acceptance gates.
-- Backup scripts are not encrypted; encrypt before off-site/removable storage.
+- The official scripts under `scripts/backup` use GPG encryption and SHA-256 manifest verification. The store must configure an appropriate recipient key, off-site copy, retention policy, and a real restore drill before production use.
 - Performance smoke results from GitHub-hosted runners are regression signals, not target-hardware benchmarks.
