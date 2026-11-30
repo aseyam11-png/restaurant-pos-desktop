@@ -72,6 +72,7 @@ public class StoreSettingsService {
                     EXISTS (SELECT 1 FROM orders)
                     OR EXISTS (SELECT 1 FROM purchases)
                     OR EXISTS (SELECT 1 FROM expenses)
+                    OR EXISTS (SELECT 1 FROM cash_shifts)
                 """,
                 rs -> rs.next() && rs.getBoolean(1)
             );
