@@ -23,11 +23,17 @@ concurrency:
 
 jobs:
   platform-build:
-    name: ${{ matrix.os }} · frontend and native compile
+    name: ${{ matrix.os }} · native bundle
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            bundle: deb
+          - os: windows-latest
+            bundle: nsis
+          - os: macos-latest
+            bundle: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -52,8 +58,16 @@ jobs:
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: npm install --no-audit --no-fund
-      - name: TypeScript and Vite production build
+      - name: Build frontend
         working-directory: apps/desktop
         run: npm run build
-      - name: Compile Tauri native host
-        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Build native installer (unsigned)
+        working-directory: apps/desktop
+        run: npx tauri build --bundles ${{ matrix.bundle }}
+      - name: Upload unsigned installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-pos-${{ matrix.os }}-unsigned
+          path: apps/desktop/src-tauri/target/release/bundle/**
+          if-no-files-found: error
+          retention-days: 14
