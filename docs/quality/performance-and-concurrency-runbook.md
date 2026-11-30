@@ -4,7 +4,7 @@
 
 `MultiCashierConcurrencyIntegrationTest` uses eight independent cashier identities against PostgreSQL. It concurrently submits eight distinct orders and concurrently retries one identical idempotent request from eight sessions. The test verifies distinct order IDs for independent sales, one order for identical retries, and that order-audit actor names come from the authenticated request context.
 
-The pull-request CI profile, `performance/k6/pos-load.js`, runs 20 concurrent virtual users for 120 seconds by default. It creates orders against a disposable PostgreSQL database, checks idempotent replays, and enforces less than 1% failed HTTP requests, p95 below 800 ms, and p99 below 1.5 s. The load VUs share one test owner session; the separate `MultiCashierConcurrencyIntegrationTest` verifies eight distinct cashier identities concurrently.
+The pull-request CI profile, `performance/k6/pos-load.js`, runs 20 concurrent virtual users for 120 seconds by default. It creates orders against a disposable PostgreSQL database, checks idempotent replays, and enforces less than 1% failed HTTP requests, p95 below 1.2 s, and p99 below 2.5 s. The load VUs share one test owner session; the separate `MultiCashierConcurrencyIntegrationTest` verifies eight distinct cashier identities concurrently.
 
 `scripts/performance/orders.js` is an additional manual ramp profile (5 to 20 VUs) for a non-production environment. These thresholds are provisional engineering targets, not a guarantee for all customer hardware.
 
