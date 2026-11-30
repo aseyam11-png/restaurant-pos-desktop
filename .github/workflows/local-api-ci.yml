@@ -53,25 +53,36 @@ jobs:
         uses: actions/checkout@v4
       - name: Validate POS PostgreSQL bootstrap shell syntax
         run: bash -n scripts/database/bootstrap-postgres.sh
-      - name: Provision separate runtime and migrator roles
+      - name: Exercise PostgreSQL role bootstrap and legacy ownership migration
         shell: bash
         run: |
           set -euo pipefail
-          PGPASSWORD=ci-postgres-admin-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
-          CREATE ROLE restaurant_pos_runtime WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-runtime-password';
-          CREATE ROLE restaurant_pos_migrator WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'ci-migrator-password';
-          CREATE DATABASE restaurant_pos OWNER restaurant_pos_migrator;
+          export PGPASSWORD=ci-postgres-admin-password
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
+          CREATE ROLE restaurant_pos WITH LOGIN PASSWORD 'ci-legacy-password';
+          CREATE DATABASE restaurant_pos OWNER restaurant_pos;
           SQL
-          PGPASSWORD=ci-postgres-admin-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d restaurant_pos <<'SQL'
-          ALTER SCHEMA public OWNER TO restaurant_pos_migrator;
-          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-          GRANT USAGE ON SCHEMA public TO restaurant_pos_runtime;
-          GRANT CONNECT ON DATABASE restaurant_pos TO restaurant_pos_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE restaurant_pos_migrator IN SCHEMA public
-            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO restaurant_pos_runtime;
-          ALTER DEFAULT PRIVILEGES FOR ROLE restaurant_pos_migrator IN SCHEMA public
-            GRANT USAGE, SELECT ON SEQUENCES TO restaurant_pos_runtime;
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d restaurant_pos <<'SQL'
+          CREATE TABLE public.legacy_owned_fixture(id integer PRIMARY KEY, value text NOT NULL);
+          ALTER TABLE public.legacy_owned_fixture OWNER TO restaurant_pos;
+          INSERT INTO public.legacy_owned_fixture(id, value) VALUES (1, 'ownership-preserved');
           SQL
+          unset PGPASSWORD
+          printf '%s\\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | ./scripts/database/bootstrap-postgres.sh
+
+          export PGPASSWORD=ci-runtime-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT value FROM legacy_owned_fixture WHERE id = 1")" = "ownership-preserved"
+          unset PGPASSWORD
+
+          export PGPASSWORD=ci-postgres-admin-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d restaurant_pos -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_owned_fixture'")" = "restaurant_pos_migrator"
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "f"
+          unset PGPASSWORD
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -85,6 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "SELECT COUNT(*) FROM flyway_schema_history"
+          PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "INSERT INTO legacy_owned_fixture(id, value) VALUES (2, 'runtime-dml-ok')"
           if PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "CREATE TABLE runtime_role_must_not_create(id integer)"; then
             echo "Runtime role unexpectedly has DDL privileges." >&2
             exit 1
