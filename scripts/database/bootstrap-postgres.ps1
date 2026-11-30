@@ -99,7 +99,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO "$RuntimeUser";
 GRANT CONNECT ON DATABASE "$Database" TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "$RuntimeUser";
+  GRANT SELECT, INSERT, UPDATE ON TABLES TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO "$RuntimeUser";
 "@
@@ -116,7 +116,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
     }
 
     $existingGrantsSql = @"
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "$RuntimeUser";
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM "$RuntimeUser";
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO "$RuntimeUser";
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM "$RuntimeUser";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
 "@
     $existingGrantsSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
@@ -124,7 +126,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
 
     Write-Host "Separate non-superuser PostgreSQL roles are ready."
     Write-Host "Database: $Database"
-    Write-Host "Runtime role: $RuntimeUser (SELECT/INSERT/UPDATE/DELETE only; no schema ownership)"
+    Write-Host "Runtime role: $RuntimeUser (SELECT/INSERT/UPDATE only; no DELETE, DDL, or schema ownership)"
     Write-Host "Migrator role: $MigratorUser (database/schema owner; used by Flyway)"
     Write-Host "Legacy role: $LegacyUser (NOLOGIN after ownership transfer, when it existed)"
     Write-Host "Enter both role names and passwords in Restaurant POS. Passwords are stored in the OS credential vault."
