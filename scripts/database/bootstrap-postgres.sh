@@ -87,7 +87,7 @@ DB_EXISTS="$(psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_US
 if [[ "$DB_EXISTS" == "1" ]]; then
   psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres -c "ALTER DATABASE \"$DATABASE\" OWNER TO \"$MIGRATOR_USER\";"
 else
-  psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres -c "CREATE DATABASE \"$DATABASE\" OWNER TO \"$MIGRATOR_USER\";"
+  psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres -c "CREATE DATABASE \"$DATABASE\" OWNER \"$MIGRATOR_USER\";"
 fi
 
 LEGACY_EXISTS="$(psql -X -v ON_ERROR_STOP=1 -h "$HOST_NAME" -p "$PORT" -U "$ADMIN_USER" -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$LEGACY_USER'")"
