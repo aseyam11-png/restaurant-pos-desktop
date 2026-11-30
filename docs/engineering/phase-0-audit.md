@@ -77,10 +77,10 @@ The current feature branch contains a Tauri 2 desktop application, React/TypeScr
 
 - Cashier, orders, payments, catalog, dining, delivery, purchasing, expenses, inventory, cash shifts, reports, printer settings, staff and store settings are wired to local API modules. That is not proof that all end-to-end user journeys or reports are complete.
 - Order/payment persistence includes transactions, idempotency, audit records, and product/price snapshots. PostgreSQL integration tests and a two-cashier concurrency test exist.
-- The desktop shell stores the database password in the OS credential vault and only accepts loopback PostgreSQL connections in this build.
+- The desktop shell stores runtime and migrator passwords in separate OS credential-vault entries and only accepts loopback PostgreSQL connections in this build.
 - Native packaging maps the API JAR and bundled Java runtime to stable Tauri resource paths. The launcher uses the same POS_LOCAL_TOKEN environment variable as Spring Boot configuration and retains a bounded local API log.
 - The current CI design separates frontend build, native platform packaging, local API integration/runtime smoke, encrypted backup/restore drill, and k6 workload.
-- PostgreSQL remains a manual prerequisite. The current setup uses one non-superuser DB identity for both Flyway and runtime; that account owns the database. This is a HIGH least-privilege gap, not an approved production role model.
+- PostgreSQL remains a manual prerequisite. The branch now provisions separate non-superuser roles: the migrator owns the database/schema and runs Flyway; the runtime role receives DML and sequence access only. Bootstrap migration of pre-existing ownership and the CI DDL-denial test have been added; this latest implementation still requires a fresh successful CI run and a rehearsed upgrade on a copy of a prior database.
 - The current DB binding is loopback-only. Multi-terminal LAN mode, device identities, and TLS between terminals and a host are not implemented.
 - Physical thermal-printer output has not been verified. The implementation submits jobs through the installed OS printer driver; spooler acceptance is not evidence of paper output.
 - Reports do not yet have complete PDF/Excel export, purchase/expense reconciliation, and defensible gross-profit accounting. Licensing does not yet have provisioned vendor keys, billing/renewal/revocation policy, or clock rollback controls.
@@ -92,9 +92,9 @@ The current feature branch contains a Tauri 2 desktop application, React/TypeScr
 |---|---|---|
 | Requirements | COVERED | Product scope and implemented/non-implemented workflows are compared; some commercial/report requirements remain open. |
 | Correctness | COVERED | Order/payment flows, API validation and integration tests inspected; no final user acceptance evidence. |
-| Architecture | COVERED | Tauri → local API → PostgreSQL boundaries and process/resource packaging reviewed; DB role split remains debt. |
+| Architecture | COVERED | Tauri → local API → PostgreSQL boundaries, process/resource packaging, and split migration/runtime identities reviewed. |
 | Scope | COVERED | Single-host, local-first boundary distinguished from unsupported LAN/multi-terminal mode. |
-| Security | COVERED | Loopback restriction, OS secret vault, local token, roles, CORS and credential exposure reviewed; separate DB identities remain HIGH. |
+| Security | COVERED | Loopback restriction, separate OS-vault entries, local token, runtime DML-only grants, migrator DDL ownership, CORS, and secret exposure reviewed; CI and prior-database migration evidence pending. |
 | Data integrity / concurrency | COVERED | Transactional order/payment writes, idempotency, snapshots, cash ledger and multi-cashier tests inspected; LAN concurrency not implemented. |
 | Resilience / idempotency | COVERED | Retry keys, backup/restore drill, and print-job states reviewed; automatic database service recovery and production restore remain unverified. |
 | Performance | COVERED | k6 smoke and target latency gates defined; hosted-runner smoke is not target-hardware evidence. |
@@ -107,13 +107,13 @@ The current feature branch contains a Tauri 2 desktop application, React/TypeScr
 
 **Review limitation:** this snapshot records a focused engineering review of the current branch, not a formal independent agent review, a penetration test, or physical device acceptance.
 
-## Architecture challenge before coding
+## Original architecture challenge (historical baseline)
 
 The PRD targets both a single-computer installation and multiple terminals. These deployment modes have different persistence and concurrency needs. A local embedded database can simplify a single-machine install, while a LAN host serving several terminals needs robust concurrent writes, backup, and recovery. A packaged local PostgreSQL service may be viable but adds lifecycle, upgrade, permissions, and support complexity.
 
-**No database choice is approved by this audit.** ADR-001 defines the evidence required before selection.
+**Current decision:** ADR-001 selects PostgreSQL behind one local Spring Boot service. The remaining deployment challenge is packaging/servicing the PostgreSQL instance safely on Windows/macOS; this repository still requires a separately installed PostgreSQL server.
 
-## Phase 0 exit criteria
+## Original Phase 0 exit criteria (historical baseline)
 
 1. Minimal desktop shell launches on Windows and macOS.
 2. Local service starts, reports health, shuts down, and restarts cleanly.
@@ -124,6 +124,6 @@ The PRD targets both a single-computer installation and multiple terminals. Thes
 7. CI runs reproducible build and test commands.
 8. Evidence and limitations are recorded; no capability is claimed without proof.
 
-## Next implementation slice
+## Historical next implementation slice
 
 Build only the smallest vertical foundation: desktop shell + local service lifecycle + health check + persistence spike + automated smoke tests. Do not implement payments, accounting, inventory, or cloud sync until the foundation decisions are validated.
