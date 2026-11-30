@@ -1,6 +1,5 @@
 import http from "k6/http";
 import { check, sleep } from "k6";
-import { randomString } from "https://jslib.k6.io/k6-utils/1.4.0/index.js";
 
 const BASE_URL = (__ENV.BASE_URL || "http://127.0.0.1:17890").replace(/\/$/, "");
 const LOCAL_TOKEN = __ENV.POS_LOCAL_TOKEN;
@@ -36,7 +35,7 @@ export function setup() {
   const bootstrap = http.post(
     `${BASE_URL}/api/v1/auth/bootstrap`,
     JSON.stringify({
-      username: `load_owner_${randomString(8).toLowerCase()}`,
+      username: `load_owner_${Date.now()}`,
       displayName: "Load Test Owner",
       password: "Load-Test-Owner-Password-2026",
     }),
@@ -48,7 +47,7 @@ export function setup() {
 
   const category = http.post(
     `${BASE_URL}/api/v1/catalog/categories`,
-    JSON.stringify({ name: `Load ${randomString(8)}`, sortOrder: 0 }),
+    JSON.stringify({ name: `Load ${Date.now()}`, sortOrder: 0 }),
     { headers: headers(token) },
   );
   check(category, { "load category created": (r) => r.status === 201 || r.status === 200 });
@@ -79,7 +78,7 @@ export default function (data) {
   });
   check(catalog, { "catalog read returns 200": (r) => r.status === 200 });
 
-  const key = `k6-${__VU}-${__ITER}-${randomString(12)}`;
+  const key = `k6-${__VU}-${__ITER}-${Date.now()}`;
   const request = {
     customerName: `Load Customer ${__VU}`,
     orderType: "TAKEAWAY",
