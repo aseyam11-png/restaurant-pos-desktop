@@ -10,6 +10,8 @@ import java.util.Base64;
 import java.util.List;
 
 import com.restaurantpos.localapi.api.PosException;
+
+import org.springframework.http.HttpStatus;
 import com.restaurantpos.localapi.licensing.LicenseDtos.*;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -93,8 +95,10 @@ public class LicenseService {
         if (!enforce) return;
         LicenseStatus current = status();
         if (!"VALID".equals(current.state())) {
-            throw PosException.forbidden(
+            throw new PosException(
+                HttpStatus.FORBIDDEN,
                 "LICENSE_REQUIRED",
+                "License required",
                 "A valid signed Restaurant POS license is required before using this feature."
             );
         }
