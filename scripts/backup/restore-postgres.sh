@@ -4,19 +4,28 @@ umask 077
 
 : "${POS_RESTORE_DATABASE_URL:?Set POS_RESTORE_DATABASE_URL to a separately created empty restore database}"
 : "${POS_BACKUP_FILE:?Set POS_BACKUP_FILE to the encrypted backup file}"
-: "${POS_BACKUP_GPG_RECIPIENT:?Set POS_BACKUP_GPG_RECIPIENT to the GPG key identifier available in the restore keyring}"
 : "${POS_RESTORE_CONFIRM:?Set POS_RESTORE_CONFIRM=RESTORE_TO_NEW_EMPTY_DATABASE after verifying the target}"
 
 [[ "$POS_RESTORE_CONFIRM" == "RESTORE_TO_NEW_EMPTY_DATABASE" ]] || { echo "Restore confirmation value is invalid." >&2; exit 2; }
 [[ -f "$POS_BACKUP_FILE" ]] || { echo "Backup file does not exist." >&2; exit 2; }
 [[ -f "${POS_BACKUP_FILE}.sha256" ]] || { echo "Backup checksum manifest is missing." >&2; exit 2; }
 
-for command in gpg sha256sum pg_restore psql mktemp; do
+for command in gpg pg_restore psql mktemp awk; do
   command -v "$command" >/dev/null 2>&1 || { echo "Missing required command: $command" >&2; exit 127; }
 done
 
-(cd "$(dirname "$POS_BACKUP_FILE")" && sha256sum --check "$(basename "${POS_BACKUP_FILE}.sha256")")
-tmp_archive="$(mktemp "${TMPDIR:-/tmp}/restaurant-pos-restore.XXXXXX.dump")"
+expected="$(awk 'NR == 1 { print $1 }' "${POS_BACKUP_FILE}.sha256")"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$POS_BACKUP_FILE" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 "$POS_BACKUP_FILE" | awk '{print $1}')"
+else
+  echo "Install sha256sum or shasum to verify the backup." >&2
+  exit 127
+fi
+[[ -n "$expected" && "$actual" == "$expected" ]] || { echo "Backup checksum verification failed." >&2; exit 3; }
+
+tmp_archive="$(mktemp "${TMPDIR:-/tmp}/restaurant-pos-restore.XXXXXX")"
 trap 'rm -f -- "$tmp_archive"' EXIT
 gpg --batch --output "$tmp_archive" --decrypt "$POS_BACKUP_FILE"
 pg_restore --list "$tmp_archive" >/dev/null
