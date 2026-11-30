@@ -20,6 +20,8 @@ spring:
       validation-timeout: 1000
   flyway:
     enabled: true
+    user: ${POS_FLYWAY_USER:${POS_DB_USERNAME:restaurant_pos_runtime}}
+    password: ${POS_FLYWAY_PASSWORD:${POS_DB_PASSWORD:}}
     clean-disabled: true
   lifecycle:
     timeout-per-shutdown-phase: 20s
