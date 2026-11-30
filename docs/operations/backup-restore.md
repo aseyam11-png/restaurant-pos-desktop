@@ -39,7 +39,7 @@ The restore script checks the SHA-256 manifest, decrypts to a private temporary 
 
 ## Legacy plaintext archives
 
-The former `scripts/database/backup-postgres.*` commands are not official backup tools. The Bash command is blocked unless a test-only environment confirmation is supplied; the local CI drill uses that switch only with a disposable database. The PowerShell plaintext backup command is fully disabled. The legacy `scripts/database/restore-postgres.*` commands are blocked by default and exist only for importing historical archives into an empty database. Prefer immediately creating a new encrypted backup under `scripts/backup` after a legacy import.
+The former `scripts/database/backup-postgres.*` commands are disabled and are not called by CI. They must not be used to create backups. The legacy `scripts/database/restore-postgres.*` commands are blocked by default and exist only for importing historical archives into an empty database. Prefer immediately creating a new encrypted backup under `scripts/backup` after a legacy import.
 
 ## Operational controls
 

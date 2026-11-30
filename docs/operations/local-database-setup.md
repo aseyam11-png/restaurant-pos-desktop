@@ -51,7 +51,7 @@ The Spring Boot local API starts and runs Flyway migrations. Login and first-own
 
 Use only the encrypted backup and restore scripts under `scripts/backup`, as described in [the backup/restore runbook](backup-restore.md). They require a GPG recipient and verify SHA-256 manifests. Restore only into a separate empty target database.
 
-The former plaintext backup entry points under `scripts/database/backup-postgres.*` are blocked by default. The Bash entry point is explicitly enabled only by the isolated legacy test drill. The PowerShell plaintext backup command is disabled. The matching `scripts/database/restore-postgres.*` helpers remain only for importing historical plaintext archives and are also blocked by default; use them only with an explicit test/legacy-import environment flag and a new empty database.
+The former plaintext backup entry points under `scripts/database/backup-postgres.*` are disabled and no longer called by CI. The matching `scripts/database/restore-postgres.*` helpers remain only for importing historical plaintext archives and are blocked by default; use them only with an explicit legacy-import environment flag and a new empty database.
 
 CI validates an encrypted round-trip with synthetic data. A store-specific backup schedule, off-site copy, retention, real application restore, and post-restore health check remain release requirements.
 

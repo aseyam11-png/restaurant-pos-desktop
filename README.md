@@ -33,7 +33,7 @@ These are product requirements. Only features identified in the implementation s
 - Order management supports filtering, lifecycle updates, audited cancellation/refund, manager confirmation of external payments, later balance collection with idempotency, and explicit reprint jobs.
 - Manager-only financial actions are enforced by the local API, not merely hidden in navigation.
 - Local printer enumeration, receipt formatting, OS-spooler dispatch, and a test-page endpoint are implemented. This uses the installed OS printer driver; it is not a raw ESC/POS implementation.
-- Encrypted PostgreSQL custom-format backup/restore under `scripts/backup`, with GPG encryption, SHA-256 verification, and a CI restore-to-empty-database drill. Legacy plaintext backup commands under `scripts/database` are blocked by default or fully disabled.
+- Encrypted PostgreSQL custom-format backup/restore under `scripts/backup`, with GPG encryption, SHA-256 verification, and a CI restore-to-empty-database drill. Legacy plaintext backup entry points under `scripts/database` are disabled; legacy restore entry points are gated for historical imports only.
 - k6 concurrent cashier API smoke test; manual and scheduled runs are available.
 - Ed25519 license envelope verification, vendor-side signing scripts, and optional enforcement flag.
 
@@ -50,7 +50,7 @@ These are product requirements. Only features identified in the implementation s
 
 ## Database setup
 
-Install PostgreSQL separately and create the non-superuser app role with the scripts under scripts/database. The current app accepts loopback PostgreSQL connections only. PostgreSQL is not bundled into the installer. One application DB identity is still used for both runtime and Flyway; separate least-privilege roles and migration credentials are required. Multi-terminal LAN support is not implemented.
+Install PostgreSQL separately and create the non-superuser app role with the bootstrap scripts under `scripts/database`. The current app accepts loopback PostgreSQL connections only. PostgreSQL is not bundled into the installer. One application DB identity is still used for both runtime and Flyway; separate least-privilege roles and migration credentials are required. Multi-terminal LAN support is not implemented.
 
 See:
 - [Local PostgreSQL setup](docs/operations/local-database-setup.md)
@@ -61,7 +61,7 @@ See:
 ## CI
 
 - Desktop Foundation CI: frontend build plus Windows NSIS and macOS DMG unsigned build jobs.
-- Local API CI: PostgreSQL migrations, JUnit/integration suite, package, and backup/restore drill.
+- Local API CI: PostgreSQL migrations, JUnit/integration suite, and package. Backup and Restore Drill separately tests the official GPG-encrypted archive and restore path.
 - Performance Smoke: k6 concurrent cashier API workload (20 VUs / 120 seconds by default; configurable on manual run).
 - Repository Validation: static repository checks.
 
