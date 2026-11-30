@@ -107,13 +107,14 @@ public class PrinterService {
         });
         if (job == null) throw PosException.notFound("Print job was not found.");
 
-        // The claim is committed before touching the OS spooler. Never hold a DB
-        // transaction or row lock while a printer driver is executing.
-        var document = orders.customerDocument(job.orderId());
-        var receiptLines = ReceiptFormatter.customerReceipt(document, settings.get());
+        // The claim is committed before touching the document source or OS spooler.
+        // Never hold a DB transaction or row lock while a printer driver is executing.
         try {
+            var document = orders.customerDocument(job.orderId());
+            var receiptLines = ReceiptFormatter.customerReceipt(document, settings.get());
             transport.print(request.printerName(), request.paperWidthMm(), receiptLines);
         } catch (Exception exception) {
+            // A preparation failure is retryable too; do not leave the job stuck DISPATCHED.
             transactions.executeWithoutResult(transactionStatus ->
                 jdbc.update("""
                     UPDATE print_jobs
