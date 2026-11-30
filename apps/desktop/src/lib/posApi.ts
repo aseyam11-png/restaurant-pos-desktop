@@ -52,6 +52,16 @@ export interface CreateOrderRequest {
   payments: PaymentLine[];
 }
 
+export interface OrderPaymentView {
+  id: string;
+  method: PaymentMethod;
+  status: "PENDING_CONFIRMATION" | "CONFIRMED" | "REFUNDED" | "VOIDED";
+  amount: number;
+  currency: string;
+  createdAt: string;
+  confirmedAt?: string | null;
+}
+
 export interface OrderView {
   id: string;
   orderNumber: number;
@@ -66,11 +76,36 @@ export interface OrderView {
   currency: string;
   createdAt: string;
   lines: Array<{
+    id: string;
+    productId: string;
+    productNumber: number;
     productName: string;
+    unit: string;
     quantity: number;
     unitPrice: number;
     lineTotal: number;
   }>;
+  payments: OrderPaymentView[];
+}
+
+export interface PrintJobView {
+  id: string;
+  orderId: string;
+  orderNumber: number;
+  documentType: string;
+  status: "QUEUED" | "DISPATCHED" | "FAILED" | string;
+  reprint: boolean;
+  attempts: number;
+  createdAt: string;
+  lastError?: string | null;
+}
+
+export interface ProductSalesRow {
+  productId: string;
+  productNumber: number;
+  productName: string;
+  quantitySold: number;
+  grossValue: number;
 }
 
 export interface CashShift {
@@ -390,7 +425,7 @@ export const posApi = {
   testPrinter: (printerName: string, paperWidthMm: 58 | 80) =>
     apiRequest<PrinterTestResult>("POST", "/api/v1/printing/test", { printerName, paperWidthMm }),
   dispatchPrintJob: (id: string, printerName: string, paperWidthMm: 58 | 80) =>
-    apiRequest<unknown>("POST", `/api/v1/printing/jobs/${encodeURIComponent(id)}/dispatch`, { printerName, paperWidthMm }),
+    apiRequest<PrintJobView>("POST", `/api/v1/printing/jobs/${encodeURIComponent(id)}/dispatch`, { printerName, paperWidthMm }),
   storeSettings: () => apiRequest<StoreSettings>("GET", "/api/v1/settings/store"),
   updateStoreSettings: (body: UpdateStoreSettings) =>
     apiRequest<StoreSettings>("PUT", "/api/v1/settings/store", body),
@@ -413,8 +448,24 @@ export const posApi = {
     `/api/v1/catalog/products${query ? `?query=${encodeURIComponent(query)}` : ""}`,
   ),
   orders: (limit = 100) => apiRequest<OrderView[]>("GET", `/api/v1/orders?limit=${limit}`),
+  order: (id: string) => apiRequest<OrderView>("GET", `/api/v1/orders/${encodeURIComponent(id)}`),
   createOrder: (request: CreateOrderRequest, key: string) =>
     apiRequest<OrderView>("POST", "/api/v1/orders", request, key),
+  cancelOrder: (id: string, reason: string) =>
+    apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/cancel`, { reason }),
+  changePreparationStatus: (id: string, status: PreparationStatus) =>
+    apiRequest<OrderView>("PATCH", `/api/v1/orders/${encodeURIComponent(id)}/preparation`, status),
+  refundOrder: (id: string, reason: string, refundedBy: string) =>
+    apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/refund`, { reason, refundedBy }),
+  confirmPayment: (orderId: string, paymentId: string, confirmedBy: string) =>
+    apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(orderId)}/payments/${encodeURIComponent(paymentId)}/confirm`, { confirmedBy }),
+  enqueueReprint: (id: string) =>
+    apiRequest<PrintJobView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/reprints`),
+  printJobs: (limit = 100, status?: string) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (status) params.set("status", status);
+    return apiRequest<PrintJobView[]>("GET", `/api/v1/print-jobs?${params.toString()}`);
+  },
   customerDocument: (id: string) =>
     apiRequest<CustomerOrderDocument>("GET", `/api/v1/orders/${encodeURIComponent(id)}/customer-document`),
   activeCashShift: () => apiRequest<CashShift | null>("GET", "/api/v1/cash-shifts/active"),
@@ -443,6 +494,12 @@ export const posApi = {
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     return apiRequest<SalesSummary>("GET", `/api/v1/reports/sales/summary?${params.toString()}`);
+  },
+  productSales: (from?: string, to?: string, limit = 20) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    return apiRequest<ProductSalesRow[]>("GET", `/api/v1/reports/sales/products?${params.toString()}`);
   },
   deliveryRiders: (query = "") => apiRequest<DeliveryRider[]>("GET", `/api/v1/delivery/riders${query ? `?query=${encodeURIComponent(query)}` : ""}`),
   createDeliveryRider: (body: { name: string; phone: string; notes?: string }) =>

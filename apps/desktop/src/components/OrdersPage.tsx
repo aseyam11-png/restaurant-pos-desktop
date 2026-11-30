@@ -1,0 +1,382 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  posApi,
+  type LocalPrinter,
+  type OrderPaymentView,
+  type OrderView,
+  type PreparationStatus,
+  type PrintJobView,
+} from "../lib/posApi";
+
+type Props = {
+  enabled: boolean;
+  canManage: boolean;
+  actorName: string;
+};
+
+function money(value: number, currency: string) {
+  try {
+    return new Intl.NumberFormat("ar-PS", {
+      style: "currency",
+      currency: currency || "ILS",
+      maximumFractionDigits: 2,
+    }).format(value || 0);
+  } catch {
+    return (value || 0).toFixed(2) + " " + currency;
+  }
+}
+
+function orderTypeName(value: OrderView["orderType"]) {
+  return value === "DINE_IN" ? "داخل المطعم" : value === "DELIVERY" ? "توصيل" : "سفري";
+}
+
+function preparationName(value: PreparationStatus) {
+  const names: Record<PreparationStatus, string> = {
+    NEW: "جديد",
+    IN_PREPARATION: "قيد التحضير",
+    READY: "جاهز",
+    DELIVERED: "مسلّم",
+    CANCELLED: "ملغى",
+  };
+  return names[value];
+}
+
+function paymentName(value: OrderPaymentView["status"]) {
+  const names: Record<OrderPaymentView["status"], string> = {
+    PENDING_CONFIRMATION: "بانتظار التأكيد",
+    CONFIRMED: "مؤكد",
+    REFUNDED: "مسترد",
+    VOIDED: "ملغى",
+  };
+  return names[value];
+}
+
+function methodName(value: OrderPaymentView["method"]) {
+  return value === "CASH" ? "نقدي" : value === "WALLET" ? "محفظة" : "بطاقة";
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function nextPreparation(value: PreparationStatus): PreparationStatus | null {
+  if (value === "NEW") return "IN_PREPARATION";
+  if (value === "IN_PREPARATION") return "READY";
+  if (value === "READY") return "DELIVERED";
+  return null;
+}
+
+export function OrdersPage({ enabled, canManage, actorName }: Props) {
+  const [orders, setOrders] = useState<OrderView[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [filter, setFilter] = useState("ALL");
+  const [cancelReason, setCancelReason] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [printerName, setPrinterName] = useState("");
+  const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
+  const [printers, setPrinters] = useState<LocalPrinter[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "success" | "error" | "warning"; message: string } | null>(null);
+
+  const selectedOrder = useMemo(
+    () => orders.find((order) => order.id === selectedId) || null,
+    [orders, selectedId],
+  );
+
+  const visibleOrders = useMemo(() => orders.filter((order) => {
+    if (filter === "ALL") return true;
+    if (filter === "ACTIVE") return !["DELIVERED", "CANCELLED"].includes(order.preparationStatus);
+    if (filter === "CANCELLED") return order.preparationStatus === "CANCELLED";
+    if (filter === "DELIVERED") return order.preparationStatus === "DELIVERED";
+    if (filter === "UNPAID") return ["UNPAID", "PARTIALLY_PAID", "PENDING_CONFIRMATION"].includes(order.paymentStatus);
+    return true;
+  }), [orders, filter]);
+
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      const rows = await posApi.orders(200);
+      setOrders(rows);
+      setSelectedId((current) =>
+        current && rows.some((order) => order.id === current)
+          ? current
+          : rows[0]?.id || "",
+      );
+    } catch (error) {
+      setNotice({ kind: "error", message: errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (enabled) void refresh();
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    posApi.printers()
+      .then((rows) => {
+        if (!active) return;
+        setPrinters(rows);
+        const defaultPrinter = rows.find((row) => row.defaultPrinter) || rows[0];
+        if (defaultPrinter) setPrinterName(defaultPrinter.name);
+      })
+      .catch(() => {
+        if (active) setPrinters([]);
+      });
+    return () => { active = false; };
+  }, [enabled]);
+
+  const updateSelected = (updated: OrderView) => {
+    setOrders((current) => current.map((order) => order.id === updated.id ? updated : order));
+    setSelectedId(updated.id);
+  };
+
+  const changeStatus = async () => {
+    if (!selectedOrder) return;
+    const next = nextPreparation(selectedOrder.preparationStatus);
+    if (!next) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await posApi.changePreparationStatus(selectedOrder.id, next);
+      updateSelected(updated);
+      setNotice({ kind: "success", message: "تم تحديث حالة الطلب إلى: " + preparationName(next) });
+    } catch (error) {
+      setNotice({ kind: "error", message: errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (!selectedOrder || !cancelReason.trim()) {
+      setNotice({ kind: "error", message: "أدخل سبب الإلغاء أولاً." });
+      return;
+    }
+    if (!window.confirm("سيُحفظ إلغاء الطلب في سجل التدقيق. هل تريد المتابعة؟")) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await posApi.cancelOrder(selectedOrder.id, cancelReason.trim());
+      updateSelected(updated);
+      setCancelReason("");
+      setNotice({ kind: "success", message: "تم إلغاء الطلب وحفظ السبب وسجل التدقيق." });
+    } catch (error) {
+      setNotice({ kind: "error", message: "تعذر الإلغاء: " + errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refund = async () => {
+    if (!selectedOrder || !refundReason.trim()) {
+      setNotice({ kind: "error", message: "أدخل سبب الاسترداد أولاً." });
+      return;
+    }
+    if (!window.confirm("سيتم استرداد جميع الدفعات المؤكدة لهذا الطلب، وليس جزءًا منها. هل تريد المتابعة؟")) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await posApi.refundOrder(selectedOrder.id, refundReason.trim(), actorName);
+      updateSelected(updated);
+      setRefundReason("");
+      setNotice({ kind: "success", message: "تم تسجيل الاسترداد الكامل للدفعات المؤكدة." });
+    } catch (error) {
+      setNotice({ kind: "error", message: "تعذر الاسترداد: " + errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmPayment = async (paymentId: string) => {
+    if (!selectedOrder) return;
+    if (!window.confirm("هل تأكدت فعليًا من استلام هذا المبلغ خارج النظام؟")) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const updated = await posApi.confirmPayment(selectedOrder.id, paymentId, actorName);
+      updateSelected(updated);
+      setNotice({ kind: "success", message: "تم تأكيد الدفعة وحفظ العملية." });
+    } catch (error) {
+      setNotice({ kind: "error", message: errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const printAgain = async (order: OrderView) => {
+    if (!printerName) {
+      setNotice({ kind: "error", message: "لا توجد طابعة محددة. اختر طابعة مثبتة أولاً." });
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const job: PrintJobView = await posApi.enqueueReprint(order.id);
+      const dispatched = await posApi.dispatchPrintJob(job.id, printerName, paperWidth);
+      setNotice({
+        kind: dispatched.status === "DISPATCHED" ? "success" : "error",
+        message: dispatched.status === "DISPATCHED"
+          ? "تم تسليم مهمة إعادة الطباعة إلى نظام التشغيل. تحقق من خروج الورقة فعليًا."
+          : "فشلت إعادة الطباعة: " + (dispatched.lastError || dispatched.status),
+      });
+    } catch (error) {
+      setNotice({ kind: "error", message: "تعذرت إعادة الطباعة: " + errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmedPayments = selectedOrder?.payments.filter((payment) => payment.status === "CONFIRMED") || [];
+  const pendingPayments = selectedOrder?.payments.filter((payment) => payment.status === "PENDING_CONFIRMATION") || [];
+  const canCancel = Boolean(selectedOrder)
+    && selectedOrder!.preparationStatus !== "CANCELLED"
+    && selectedOrder!.preparationStatus !== "DELIVERED"
+    && confirmedPayments.length === 0;
+
+  return (
+    <section className="page-panel orders-page">
+      <div className="panel-heading">
+        <div><span className="workspace-kicker">ORDER CONTROL</span><h2>إدارة الطلبات</h2></div>
+        <div className="orders-toolbar">
+          <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="تصفية الطلبات">
+            <option value="ALL">كل الطلبات</option>
+            <option value="ACTIVE">الطلبات النشطة</option>
+            <option value="UNPAID">غير مكتملة الدفع</option>
+            <option value="DELIVERED">المسلّمة</option>
+            <option value="CANCELLED">الملغاة</option>
+          </select>
+          <button className="secondary-action" type="button" onClick={() => void refresh()} disabled={!enabled || busy}>تحديث</button>
+        </div>
+      </div>
+      {notice && <div className={"inline-notice " + notice.kind} role="status">{notice.message}</div>}
+      <div className="orders-workspace">
+        <div className="orders-list-pane">
+          <div className="orders-list-heading"><strong>{visibleOrders.length} طلب</strong><span>آخر 200 عملية</span></div>
+          <div className="orders-list">
+            {visibleOrders.map((order) => (
+              <button
+                key={order.id}
+                type="button"
+                className={"order-list-item " + (selectedId === order.id ? "selected" : "")}
+                onClick={() => setSelectedId(order.id)}
+              >
+                <span className="order-list-top">
+                  <strong>#{order.orderNumber} · {order.customerName}</strong>
+                  <small>{new Date(order.createdAt).toLocaleString("ar-PS")}</small>
+                </span>
+                <span className="order-list-bottom">
+                  <span>{orderTypeName(order.orderType)} · {preparationName(order.preparationStatus)}</span>
+                  <b>{money(order.total, order.currency)}</b>
+                </span>
+                <span className="order-payment-chip">{order.paymentStatus}</span>
+              </button>
+            ))}
+            {!visibleOrders.length && <div className="empty-table">لا توجد طلبات ضمن هذا المرشح.</div>}
+          </div>
+        </div>
+
+        <div className="order-detail-pane">
+          {!selectedOrder ? (
+            <div className="empty-table">اختر طلبًا لعرض التفاصيل والإجراءات.</div>
+          ) : (
+            <>
+              <div className="order-detail-heading">
+                <div>
+                  <span className="workspace-kicker">ORDER #{selectedOrder.orderNumber}</span>
+                  <h3>{selectedOrder.customerName}</h3>
+                  <p>{orderTypeName(selectedOrder.orderType)} · {new Date(selectedOrder.createdAt).toLocaleString("ar-PS")}</p>
+                </div>
+                <span className={"state-chip " + (selectedOrder.preparationStatus === "CANCELLED" ? "warning" : "")}>
+                  {preparationName(selectedOrder.preparationStatus)}
+                </span>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead><tr><th>المنتج</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead>
+                  <tbody>
+                    {selectedOrder.lines.map((line) => (
+                      <tr key={line.id}>
+                        <td>{line.productName}</td>
+                        <td>{line.quantity} {line.unit}</td>
+                        <td>{money(line.unitPrice, selectedOrder.currency)}</td>
+                        <td>{money(line.lineTotal, selectedOrder.currency)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="order-totals">
+                <span>المجموع الفرعي <b>{money(selectedOrder.subtotal, selectedOrder.currency)}</b></span>
+                <span>الخصم <b>{money(selectedOrder.discountAmount, selectedOrder.currency)}</b></span>
+                <span>الضريبة <b>{money(selectedOrder.taxAmount, selectedOrder.currency)}</b></span>
+                <strong>الإجمالي <b>{money(selectedOrder.total, selectedOrder.currency)}</b></strong>
+              </div>
+              <div className="panel-subheading"><h3>سجل المدفوعات</h3><span>{selectedOrder.paymentStatus}</span></div>
+              <div className="payment-history">
+                {selectedOrder.payments.map((payment) => (
+                  <div className="payment-history-row" key={payment.id}>
+                    <div><strong>{methodName(payment.method)}</strong><small>{paymentName(payment.status)}</small></div>
+                    <b>{money(payment.amount, payment.currency)}</b>
+                    {payment.status === "PENDING_CONFIRMATION" && canManage && (
+                      <button className="secondary-action" type="button" onClick={() => void confirmPayment(payment.id)} disabled={busy}>تأكيد الاستلام</button>
+                    )}
+                  </div>
+                ))}
+                {!selectedOrder.payments.length && <p className="form-hint">لم تُسجل دفعات لهذا الطلب.</p>}
+              </div>
+              <div className="order-operations">
+                {nextPreparation(selectedOrder.preparationStatus) && (
+                  <button className="secondary-action" type="button" onClick={() => void changeStatus()} disabled={busy}>
+                    نقل الحالة إلى {preparationName(nextPreparation(selectedOrder.preparationStatus)!)}
+                  </button>
+                )}
+                <div className="order-reprint-row">
+                  <label>الطابعة
+                    <select value={printerName} onChange={(event) => setPrinterName(event.target.value)}>
+                      <option value="">اختر الطابعة</option>
+                      {printers.map((printer) => <option key={printer.name} value={printer.name}>{printer.name}</option>)}
+                    </select>
+                  </label>
+                  <label>العرض
+                    <select value={paperWidth} onChange={(event) => setPaperWidth(Number(event.target.value) as 58 | 80)}>
+                      <option value={58}>58 مم</option>
+                      <option value={80}>80 مم</option>
+                    </select>
+                  </label>
+                  <button className="secondary-action" type="button" onClick={() => void printAgain(selectedOrder)} disabled={busy || !printerName}>إعادة طباعة الفاتورة</button>
+                </div>
+                {canManage && pendingPayments.length > 0 && (
+                  <p className="form-hint">تأكيد المحفظة أو البطاقة يعني التحقق من الاستلام الفعلي خارج النظام. لا تضغط التأكيد اعتمادًا على إدخال العميل فقط.</p>
+                )}
+                {canManage && confirmedPayments.length > 0 && selectedOrder.paymentStatus !== "REFUNDED" && (
+                  <div className="order-reason-action">
+                    <label>سبب الاسترداد الكامل
+                      <input value={refundReason} onChange={(event) => setRefundReason(event.target.value)} maxLength={240} placeholder="سبب واضح يُحفظ في سجل التدقيق" disabled={busy} />
+                    </label>
+                    <button className="danger-action" type="button" onClick={() => void refund()} disabled={busy || !refundReason.trim()}>استرداد جميع الدفعات المؤكدة</button>
+                  </div>
+                )}
+                {canManage && canCancel && (
+                  <div className="order-reason-action">
+                    <label>سبب الإلغاء
+                      <input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} maxLength={240} placeholder="سبب واضح يُحفظ في سجل التدقيق" disabled={busy} />
+                    </label>
+                    <button className="danger-action" type="button" onClick={() => void cancel()} disabled={busy || !cancelReason.trim()}>إلغاء الطلب</button>
+                  </div>
+                )}
+                {selectedOrder.preparationStatus === "DELIVERED" && (
+                  <p className="form-hint">الطلب المسلّم لا يمكن إلغاؤه. يمكن تنفيذ الاسترداد الكامل للدفعات المؤكدة وفق سجل التدقيق.</p>
+                )}
+                {!canManage && <p className="form-hint">إجراءات تأكيد الدفعات والاسترداد والإلغاء متاحة للمدير أو المالك فقط.</p>}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
