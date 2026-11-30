@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.UUID;
 
 import com.restaurantpos.localapi.api.PosException;
@@ -18,7 +17,6 @@ import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
 import com.restaurantpos.localapi.purchases.SupplierPaymentDtos.RecordPaymentRequest;
 import com.restaurantpos.localapi.purchases.SupplierPaymentDtos.SupplierPaymentView;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,12 +25,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class SupplierPaymentService {
     private final JdbcTemplate jdbc;
     private final CashShiftService cash;
-    private final String currency;
 
-    public SupplierPaymentService(JdbcTemplate jdbc, CashShiftService cash, @Value("${pos.currency:ILS}") String currency) {
+    public SupplierPaymentService(JdbcTemplate jdbc, CashShiftService cash) {
         this.jdbc = jdbc;
         this.cash = cash;
-        this.currency = currency.toUpperCase(Locale.ROOT);
     }
 
     @Transactional
