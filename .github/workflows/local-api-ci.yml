@@ -68,7 +68,7 @@ jobs:
           INSERT INTO public.legacy_owned_fixture(id, value) VALUES (1, 'ownership-preserved');
           SQL
           unset PGPASSWORD
-          printf '%s\\n' \
+          printf '%s\n' \
             'postgres' \
             'ci-postgres-admin-password' \
             'ci-runtime-password' \
