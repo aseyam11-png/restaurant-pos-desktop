@@ -333,15 +333,18 @@ export interface DatabaseConfigStatus {
   host: string | null;
   port: number | null;
   database: string | null;
-  username: string | null;
+  runtimeUsername: string | null;
+  migratorUsername: string | null;
 }
 
 export interface DatabaseConfigInput {
   host: string;
   port: number;
   database: string;
-  username: string;
-  password: string;
+  runtimeUsername: string;
+  runtimePassword: string;
+  migratorUsername: string;
+  migratorPassword: string;
 }
 
 export interface SetupStatus {
@@ -395,8 +398,10 @@ export async function configureDatabase(input: DatabaseConfigInput): Promise<Dat
     host: input.host,
     port: input.port,
     database: input.database,
-    username: input.username,
-    password: input.password,
+    runtimeUsername: input.runtimeUsername,
+    runtimePassword: input.runtimePassword,
+    migratorUsername: input.migratorUsername,
+    migratorPassword: input.migratorPassword,
   });
 }
 
