@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client-16 gnupg
-      - name: Validate shell scripts
+      - name: Validate Bash scripts
         run: |
           bash -n scripts/backup/backup-postgres.sh
           bash -n scripts/backup/restore-postgres.sh
@@ -69,11 +69,10 @@ jobs:
         run: createdb --maintenance-db="$POS_DATABASE_URL" restaurant_pos_restore
       - name: Restore encrypted archive
         env:
-          POS_BACKUP_FILE: ${{ runner.temp }}/pos-backup/*.dump.gpg
-          POS_BACKUP_GPG_RECIPIENT: ${{ steps.gpg.outputs.fingerprint }}
+          BACKUP_DIRECTORY: ${{ runner.temp }}/pos-backup
         shell: bash
         run: |
-          archive="$(find "${POS_BACKUP_FILE%/*}" -maxdepth 1 -type f -name '*.dump.gpg' -print -quit)"
+          archive="$(find "$BACKUP_DIRECTORY" -maxdepth 1 -type f -name '*.dump.gpg' -print -quit)"
           test -n "$archive"
           export POS_BACKUP_FILE="$archive"
           scripts/backup/restore-postgres.sh
@@ -81,3 +80,18 @@ jobs:
         run: |
           value="$(psql "$POS_RESTORE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT value FROM backup_fixture WHERE id = 1")"
           test "$value" = "restore-round-trip-ok"
+
+  powershell-syntax:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Windows backup scripts
+        shell: pwsh
+        run: |
+          $files = @('scripts/backup/backup-postgres.ps1', 'scripts/backup/restore-postgres.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          }
