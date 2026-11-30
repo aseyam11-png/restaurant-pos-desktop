@@ -16,6 +16,9 @@ import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
 import com.restaurantpos.localapi.cash.CashShiftService;
 import com.restaurantpos.localapi.orders.OrderDtos;
 import com.restaurantpos.localapi.orders.OrderService;
+import com.restaurantpos.localapi.purchases.PurchaseDtos.CreatePurchaseRequest;
+import com.restaurantpos.localapi.purchases.PurchaseDtos.PurchaseLineRequest;
+import com.restaurantpos.localapi.purchases.PurchaseService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +40,7 @@ class ReportsIntegrationTest {
     @Autowired private CatalogService catalog;
     @Autowired private CashShiftService cashShifts;
     @Autowired private OrderService orders;
+    @Autowired private PurchaseService purchases;
 
     @Test
     void paymentMethodReportSeparatesConfirmedPendingAndRefundedAmounts() throws Exception {
@@ -72,6 +76,55 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$[0].paymentCount").value(1))
             .andExpect(jsonPath("$[0].confirmedAmount").value(12.5))
             .andExpect(jsonPath("$[0].pendingAmount").value(0));
+    }
+
+    @Test
+    void purchaseReportFiltersOnTheSelectedLocalBusinessDateRange() throws Exception {
+        var owner = auth.bootstrap(new BootstrapRequest(
+            "purchase_report_owner_" + UUID.randomUUID().toString().substring(0, 8),
+            "Purchase Report Owner",
+            "A-Strong-Password-2026"
+        ));
+        var category = catalog.createCategory(new CreateCategoryRequest("Purchase report " + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Purchase report item", "piece", PricingMode.FIXED,
+            new BigDecimal("3.00"), true
+        ));
+
+        var now = java.time.OffsetDateTime.now(ZoneId.systemDefault());
+        var included = purchases.create("purchase-report-in-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), BigDecimal.ONE, new BigDecimal("2.00"))),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            "ILS",
+            "Purchase report test",
+            now
+        ));
+        purchases.create("purchase-report-out-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), BigDecimal.ONE, new BigDecimal("2.00"))),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            "ILS",
+            "Purchase report test",
+            now.minusDays(2)
+        ));
+
+        String date = LocalDate.now(ZoneId.systemDefault()).toString();
+        mvc.perform(get("/api/v1/reports/purchases")
+            .param("from", date)
+            .param("to", date)
+            .param("limit", "5000")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(included.id().toString()))
+            .andExpect(jsonPath("$[0].purchaseNumber").value(included.purchaseNumber()))
+            .andExpect(jsonPath("$[0].total").value(2.0));
     }
 
     @Test
