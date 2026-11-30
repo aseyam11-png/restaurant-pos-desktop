@@ -19,7 +19,6 @@ import com.restaurantpos.localapi.cash.CashShiftService.MovementType;
 import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
 import com.restaurantpos.localapi.orders.OrderDtos.*;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,25 +27,22 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderService {
     private final JdbcTemplate jdbc;
     private final CashShiftService cashShifts;
-    private final String defaultCurrency;
 
-    public OrderService(
-        JdbcTemplate jdbc,
-        CashShiftService cashShifts,
-        @Value("${pos.currency:ILS}") String defaultCurrency
-    ) {
+    public OrderService(JdbcTemplate jdbc, CashShiftService cashShifts) {
         this.jdbc = jdbc;
         this.cashShifts = cashShifts;
-        this.defaultCurrency = defaultCurrency.toUpperCase(Locale.ROOT);
     }
 
     @Transactional
     public OrderView createOrder(String idempotencyKey, CreateOrderRequest request) {
         String configuredCurrency = jdbc.query(
             "SELECT setting_value FROM store_settings WHERE setting_key = 'currency' FOR SHARE",
-            rs -> rs.next() ? rs.getString(1) : "ILS"
+            rs -> rs.next() ? rs.getString(1).trim().toUpperCase(Locale.ROOT) : null
         );
-        if (!configuredCurrency.equalsIgnoreCase(request.currency())) {
+        if (configuredCurrency == null) {
+            throw new IllegalStateException("The store currency setting is missing.");
+        }
+        if (request.currency() != null && !configuredCurrency.equalsIgnoreCase(request.currency().trim())) {
             throw PosException.badRequest(
                 "STORE_CURRENCY_MISMATCH",
                 "The transaction currency must match the configured store currency."
@@ -85,10 +81,7 @@ public class OrderService {
             return getOrder(existing.orderId());
         }
 
-        String currency = request.currency() == null ? defaultCurrency : request.currency().toUpperCase(Locale.ROOT);
-        if (!currency.equals(defaultCurrency)) {
-            throw PosException.badRequest("CURRENCY_NOT_CONFIGURED", "The requested currency does not match the configured store currency.");
-        }
+        String currency = configuredCurrency;
 
         List<PreparedLine> preparedLines = new ArrayList<>();
         BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
