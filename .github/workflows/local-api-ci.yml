@@ -91,6 +91,7 @@ jobs:
           test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "t"
           unset PGPASSWORD
 
+          export PGPASSWORD=ci-postgres-admin-password
           psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
           CREATE ROLE restaurant_pos_retire_fixture WITH LOGIN PASSWORD 'ci-retire-password';
           CREATE DATABASE pos_bootstrap_retire_test OWNER restaurant_pos_retire_fixture;
