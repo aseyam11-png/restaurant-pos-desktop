@@ -1,6 +1,17 @@
 name: POS Performance Smoke
 
 on:
+  push:
+    branches: ["phase-0/**"]
+    paths:
+      - "services/local-api/**"
+      - "performance/k6/**"
+      - ".github/workflows/performance-smoke.yml"
+  pull_request:
+    paths:
+      - "services/local-api/**"
+      - "performance/k6/**"
+      - ".github/workflows/performance-smoke.yml"
   workflow_dispatch:
     inputs:
       vus:
