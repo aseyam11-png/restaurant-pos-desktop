@@ -1,0 +1,61 @@
+package com.restaurantpos.localapi.printing;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import com.restaurantpos.localapi.printing.CustomerDocumentDtos.CustomerOrderDocument;
+import com.restaurantpos.localapi.printing.CustomerDocumentDtos.CustomerOrderLine;
+import com.restaurantpos.localapi.settings.StoreSettingsDtos.StoreSettingsView;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ReceiptFormatterTest {
+    @Test
+    void customerReceiptContainsRequiredFieldsAndDoesNotInventInternalPaymentData() {
+        var document = new CustomerOrderDocument(
+            java.util.UUID.randomUUID(),
+            1042L,
+            "Receipt Customer",
+            "TAKEAWAY",
+            OffsetDateTime.parse("2026-11-30T12:30:00Z"),
+            new BigDecimal("20.00"),
+            new BigDecimal("2.00"),
+            new BigDecimal("1.35"),
+            new BigDecimal("19.35"),
+            "SAR",
+            List.of(new CustomerOrderLine(
+                "Falafel plate", "piece",
+                new BigDecimal("2"), new BigDecimal("10.00"), new BigDecimal("20.00")
+            ))
+        );
+        var settings = new StoreSettingsView("SAR", new BigDecimal("7.50"), "Test Restaurant", "Thank you");
+
+        List<String> lines = ReceiptFormatter.customerReceipt(document, settings);
+        String receipt = String.join("\n", lines);
+
+        assertTrue(receipt.contains("Test Restaurant"));
+        assertTrue(receipt.contains("فاتورة بيع"));
+        assertTrue(receipt.contains("#1042"));
+        assertTrue(receipt.contains("Receipt Customer"));
+        assertTrue(receipt.contains("Falafel plate"));
+        assertTrue(receipt.contains("19.35 SAR"));
+        assertFalse(receipt.contains("0591234567"));
+        assertFalse(receipt.contains("productNumber"));
+    }
+
+    @Test
+    void supportsOnlyTheTwoDocumentedThermalPaperWidths() {
+        assertDoesNotThrow(() -> JavaxPrintTransport.validateWidth(58));
+        assertDoesNotThrow(() -> JavaxPrintTransport.validateWidth(80));
+        assertThrows(RuntimeException.class, () -> JavaxPrintTransport.validateWidth(57));
+    }
+
+    @Test
+    void printerTestPageExplicitlyRequiresPhysicalOutputConfirmation() {
+        List<String> page = ReceiptFormatter.testPage("Test Restaurant", 80);
+        assertTrue(String.join("\n", page).contains("does not confirm physical paper output"));
+    }
+}
