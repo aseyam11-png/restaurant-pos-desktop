@@ -1,0 +1,86 @@
+name: POS Performance Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: "Concurrent cashier virtual users"
+        required: false
+        default: "10"
+      duration:
+        description: "Test duration"
+        required: false
+        default: "60s"
+  schedule:
+    - cron: "30 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  k6-local-postgres:
+    name: Concurrent local cashier API regression
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: restaurant_pos
+          POSTGRES_USER: restaurant_pos
+          POSTGRES_PASSWORD: ci-load-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U restaurant_pos -d restaurant_pos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      POS_BIND_ADDRESS: 127.0.0.1
+      POS_LOCAL_API_PORT: 17890
+      POS_DB_URL: jdbc:postgresql://127.0.0.1:5432/restaurant_pos
+      POS_DB_USERNAME: restaurant_pos
+      POS_DB_PASSWORD: ci-load-test-password
+      POS_LOCAL_TOKEN: ci-only-load-test-token-not-for-production
+      POS_CURRENCY: ILS
+      BASE_URL: http://127.0.0.1:17890
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Package local API
+        run: mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true -f services/local-api/pom.xml package
+      - name: Start local API
+        run: |
+          nohup java -jar services/local-api/target/restaurant-pos-local-api.jar > /tmp/restaurant-pos-load-api.log 2>&1 &
+          echo $! > /tmp/restaurant-pos-load-api.pid
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:17890/actuator/health > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/restaurant-pos-load-api.log
+          exit 1
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+      - name: Run concurrent cashier load and idempotency smoke
+        env:
+          K6_VUS: ${{ github.event.inputs.vus || '10' }}
+          K6_DURATION: ${{ github.event.inputs.duration || '60s' }}
+        run: k6 run --summary-export=performance-summary.json performance/k6/pos-load.js
+      - name: Upload performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pos-performance-smoke
+          path: |
+            performance-summary.json
+            /tmp/restaurant-pos-load-api.log
+          if-no-files-found: warn
+          retention-days: 30
