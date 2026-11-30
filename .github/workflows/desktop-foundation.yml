@@ -39,5 +39,7 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Verify XLSX report workbook round-trip and formula-safe text
+        run: npm run test:report-export
       - name: Build
         run: npm run build
