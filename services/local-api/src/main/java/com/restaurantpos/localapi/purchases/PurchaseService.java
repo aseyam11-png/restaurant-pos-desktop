@@ -17,14 +17,13 @@ import com.restaurantpos.localapi.cash.CashShiftService.Direction;
 import com.restaurantpos.localapi.cash.CashShiftService.MovementType;
 import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.*;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PurchaseService {
- private final JdbcTemplate jdbc;private final CashShiftService cash;private final String currency;
- public PurchaseService(JdbcTemplate jdbc,CashShiftService cash,@Value("${pos.currency:ILS}") String currency){this.jdbc=jdbc;this.cash=cash;this.currency=currency.toUpperCase(Locale.ROOT);}
+ private final JdbcTemplate jdbc;private final CashShiftService cash;
+ public PurchaseService(JdbcTemplate jdbc,CashShiftService cash){this.jdbc=jdbc;this.cash=cash;}
  @Transactional
  public PurchaseView create(String key,CreatePurchaseRequest request){
   if(key==null||key.isBlank()||key.length()>128)throw PosException.badRequest("IDEMPOTENCY_KEY_REQUIRED","Idempotency-Key is required.");
@@ -36,6 +35,8 @@ public class PurchaseService {
    if(existing.purchaseId()==null)throw PosException.conflict("IDEMPOTENCY_IN_PROGRESS","The original purchase is still processing.");
    return get(existing.purchaseId());
   }
+  String currency=jdbc.query("SELECT setting_value FROM store_settings WHERE setting_key='currency' FOR SHARE",rs->rs.next()?rs.getString(1).trim().toUpperCase(Locale.ROOT):null);
+  if(currency==null)throw new IllegalStateException("The store currency setting is missing.");
   String requestedCurrency=request.currency()==null?currency:request.currency().toUpperCase(Locale.ROOT);
   if(!currency.equals(requestedCurrency))throw PosException.badRequest("CURRENCY_NOT_CONFIGURED","Purchase currency must match the configured store currency.");
   if(request.supplierId()!=null){
