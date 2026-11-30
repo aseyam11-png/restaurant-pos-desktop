@@ -3,7 +3,7 @@ package com.restaurantpos.localapi.reports;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,18 +19,32 @@ public class ReportsController {
         this.jdbc = jdbc;
     }
 
+    private DateRange dateRange(LocalDate from, LocalDate to) {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDate start = from == null ? LocalDate.now(zone) : from;
+        LocalDate end = to == null ? start : to;
+        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
+            throw new IllegalArgumentException("Invalid reporting date range.");
+        }
+        return new DateRange(
+            start,
+            end,
+            start.atStartOfDay(zone).toOffsetDateTime(),
+            end.plusDays(1).atStartOfDay(zone).toOffsetDateTime(),
+            zone.getId()
+        );
+    }
+
     @GetMapping("/sales/summary")
     public SalesSummary salesSummary(
         @RequestParam(required = false) LocalDate from,
         @RequestParam(required = false) LocalDate to
     ) {
-        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
-        LocalDate end = to == null ? start : to;
-        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
-            throw new IllegalArgumentException("Invalid reporting date range.");
-        }
-        OffsetDateTime startAt = start.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime endAt = end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        DateRange range = dateRange(from, to);
+        LocalDate start = range.start();
+        LocalDate end = range.end();
+        OffsetDateTime startAt = range.startAt();
+        OffsetDateTime endAt = range.endAt();
 
         SummaryRow totals = jdbc.query(
             """
@@ -79,7 +93,7 @@ public class ReportsController {
             payments.pending(),
             payments.refunded(),
             totals.orderValue().subtract(payments.refunded()),
-            "UTC"
+            range.timeZone()
         );
     }
 
@@ -89,11 +103,9 @@ public class ReportsController {
         @RequestParam(required = false) LocalDate to,
         @RequestParam(defaultValue = "50") int limit
     ) {
-        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
-        LocalDate end = to == null ? start : to;
-        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
-            throw new IllegalArgumentException("Invalid reporting date range.");
-        }
+        DateRange range = dateRange(from, to);
+        LocalDate start = range.start();
+        LocalDate end = range.end();
         int safeLimit = Math.max(1, Math.min(limit, 200));
         return jdbc.query(
             """
@@ -114,8 +126,8 @@ public class ReportsController {
                 rs.getBigDecimal("quantity_sold"),
                 rs.getBigDecimal("gross_value")
             ),
-            start.atStartOfDay().atOffset(ZoneOffset.UTC),
-            end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC),
+            range.startAt(),
+            range.endAt(),
             safeLimit
         );
     }
@@ -125,13 +137,11 @@ public class ReportsController {
         @RequestParam(required = false) LocalDate from,
         @RequestParam(required = false) LocalDate to
     ) {
-        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
-        LocalDate end = to == null ? start : to;
-        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
-            throw new IllegalArgumentException("Invalid reporting date range.");
-        }
-        OffsetDateTime startAt = start.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime endAt = end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        DateRange range = dateRange(from, to);
+        LocalDate start = range.start();
+        LocalDate end = range.end();
+        OffsetDateTime startAt = range.startAt();
+        OffsetDateTime endAt = range.endAt();
         return jdbc.query(
             """
             SELECT p.method,
@@ -162,11 +172,9 @@ public class ReportsController {
         @RequestParam(required = false) LocalDate to,
         @RequestParam(defaultValue = "100") int limit
     ) {
-        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
-        LocalDate end = to == null ? start : to;
-        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
-            throw new IllegalArgumentException("Invalid reporting date range.");
-        }
+        DateRange range = dateRange(from, to);
+        LocalDate start = range.start();
+        LocalDate end = range.end();
         int safeLimit = Math.max(1, Math.min(limit, 200));
         return jdbc.query(
             """
@@ -189,8 +197,8 @@ public class ReportsController {
                 rs.getObject("opened_at", OffsetDateTime.class),
                 rs.getObject("closed_at", OffsetDateTime.class)
             ),
-            start.atStartOfDay().atOffset(ZoneOffset.UTC),
-            end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC),
+            range.startAt(),
+            range.endAt(),
             safeLimit
         );
     }
@@ -225,6 +233,14 @@ public class ReportsController {
         String productName,
         BigDecimal quantitySold,
         BigDecimal grossValue
+    ) {}
+
+    private record DateRange(
+        LocalDate start,
+        LocalDate end,
+        OffsetDateTime startAt,
+        OffsetDateTime endAt,
+        String timeZone
     ) {}
 
     private record SummaryRow(long orderCount, long cancelledCount, BigDecimal orderValue) {}
