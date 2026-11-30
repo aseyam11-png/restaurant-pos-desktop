@@ -91,6 +91,9 @@ jobs:
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: npm install --no-audit --no-fund
+      - name: Verify XLSX report workbook round-trip and formula-safe text
+        working-directory: apps/desktop
+        run: npm run test:report-export
       - name: Build frontend
         working-directory: apps/desktop
         run: npm run build
