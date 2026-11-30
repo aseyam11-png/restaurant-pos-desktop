@@ -85,6 +85,7 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
   const [printerName, setPrinterName] = useState("");
   const [kitchenPrinterName, setKitchenPrinterName] = useState("");
   const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
+  const [kitchenPaperWidth, setKitchenPaperWidth] = useState<58 | 80>(80);
   const [lastOrder, setLastOrder] = useState<OrderView | null>(null);
   const [pendingOrder, setPendingOrder] = useState<PendingOrder | null>(null);
   const [loading, setLoading] = useState(false);
@@ -123,15 +124,15 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    posApi.printers()
-      .then((rows) => {
+    Promise.all([posApi.printers(), posApi.printerSettings()])
+      .then(([rows, saved]) => {
         if (!active) return;
         setPrinters(rows);
         const defaultRow = rows.find((row) => row.defaultPrinter) || rows[0];
-        if (defaultRow) {
-          setPrinterName((current) => current || defaultRow.name);
-          setKitchenPrinterName((current) => current || defaultRow.name);
-        }
+        setPrinterName(saved.customerReceipt?.printerName || defaultRow?.name || "");
+        setPaperWidth(saved.customerReceipt?.paperWidthMm === 58 ? 58 : 80);
+        setKitchenPrinterName(saved.kitchenTicket?.printerName || defaultRow?.name || "");
+        setKitchenPaperWidth(saved.kitchenTicket?.paperWidthMm === 58 ? 58 : 80);
       })
       .catch(() => {
         if (active) setPrinters([]);
@@ -404,7 +405,7 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
         });
         return;
       }
-      const dispatched = await posApi.dispatchPrintJob(job.id, kitchenPrinterName, paperWidth);
+      const dispatched = await posApi.dispatchPrintJob(job.id, kitchenPrinterName, kitchenPaperWidth);
       setNotice({
         kind: dispatched.status === "DISPATCHED" ? "success" : "error",
         message: dispatched.status === "DISPATCHED"
