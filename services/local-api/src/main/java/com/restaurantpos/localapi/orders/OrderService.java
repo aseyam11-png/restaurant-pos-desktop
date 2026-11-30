@@ -179,8 +179,8 @@ public class OrderService {
                     INSERT INTO inventory_movements(
                         id, product_id, movement_type, quantity_delta, reference_type,
                         reference_id, reason, created_by
-                    ) VALUES (?, ?, 'SALE', ?, 'ORDER', ?, 'Order accepted', 'LOCAL_OPERATOR')
-                    """, UUID.randomUUID(), line.product().id(), line.quantity().negate(), orderId);
+                    ) VALUES (?, ?, 'SALE', ?, 'ORDER', ?, 'Order accepted', ?)
+                    """, UUID.randomUUID(), line.product().id(), line.quantity().negate(), orderId, CurrentActor.name());
             }
         }
 
@@ -224,8 +224,8 @@ public class OrderService {
 
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, payload)
-            VALUES (?, 'ORDER', ?, 'ORDER_CREATED', 'LOCAL_OPERATOR', '{}'::jsonb)
-            """, UUID.randomUUID(), orderId);
+            VALUES (?, 'ORDER', ?, 'ORDER_CREATED', ?, '{}'::jsonb)
+            """, UUID.randomUUID(), orderId, CurrentActor.name());
 
         Long orderNumber = jdbc.queryForObject("SELECT order_no FROM orders WHERE id = ?", Long.class, orderId);
         String outboxPayload = """
@@ -380,8 +380,8 @@ public class OrderService {
                     INSERT INTO inventory_movements(
                         id, product_id, movement_type, quantity_delta, reference_type,
                         reference_id, reason, created_by
-                    ) VALUES (?, ?, 'CANCEL_RETURN', ?, 'ORDER', ?, ?, 'LOCAL_OPERATOR')
-                    """, UUID.randomUUID(), stockReturn.productId(), stockReturn.quantity(), orderId, reason.trim());
+                    ) VALUES (?, ?, 'CANCEL_RETURN', ?, 'ORDER', ?, ?, ?)
+                    """, UUID.randomUUID(), stockReturn.productId(), stockReturn.quantity(), orderId, reason.trim(), CurrentActor.name());
             }
         }
         jdbc.update(
@@ -405,13 +405,14 @@ public class OrderService {
         }
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, reason, payload)
-            VALUES (?, 'ORDER', ?, 'ORDER_CANCELLED', 'LOCAL_OPERATOR', ?, '{}'::jsonb)
-            """, UUID.randomUUID(), orderId, reason.trim());
+            VALUES (?, 'ORDER', ?, 'ORDER_CANCELLED', ?, ?, '{}'::jsonb)
+            """, UUID.randomUUID(), orderId, CurrentActor.name(), reason.trim());
         return getOrder(orderId);
     }
 
     @Transactional
     public OrderView refundOrder(UUID orderId, String reason, String refundedBy) {
+        String actor = CurrentActor.name();
         RefundOrderHeader order = jdbc.query(
             "SELECT payment_status FROM orders WHERE id = ? FOR UPDATE",
             rs -> rs.next() ? new RefundOrderHeader(rs.getString(1)) : null,
@@ -448,12 +449,12 @@ public class OrderService {
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 UUID.randomUUID(), orderId, payment.id(), payment.amount(), payment.currency(),
-                reason.trim(), refundedBy.trim()
+                reason.trim(), actor
             );
             if ("CASH".equals(payment.method())) {
                 cashShifts.recordMovement(
                     refundShiftId, MovementType.REFUND, Direction.OUT, payment.amount(),
-                    "Cash refund for order " + orderId, refundedBy.trim(), "PAYMENT_REFUND", payment.id()
+                    "Cash refund for order " + orderId, actor, "PAYMENT_REFUND", payment.id()
                 );
             }
             jdbc.update(
@@ -472,7 +473,7 @@ public class OrderService {
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, reason, payload)
             VALUES (?, 'ORDER', ?, 'ORDER_REFUNDED', ?, ?, '{}'::jsonb)
-            """, UUID.randomUUID(), orderId, refundedBy.trim(), reason.trim());
+            """, UUID.randomUUID(), orderId, actor, reason.trim());
         String payload = "{\"eventVersion\":1,\"orderId\":\"" + orderId + "\"}";
         jdbc.update("""
             INSERT INTO outbox_events(id, aggregate_type, aggregate_id, event_type, payload)
@@ -521,13 +522,14 @@ public class OrderService {
         }
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, payload)
-            VALUES (?, 'ORDER', ?, 'PREPARATION_STATUS_CHANGED', 'LOCAL_OPERATOR', '{}'::jsonb)
-            """, UUID.randomUUID(), orderId);
+            VALUES (?, 'ORDER', ?, 'PREPARATION_STATUS_CHANGED', ?, '{}'::jsonb)
+            """, UUID.randomUUID(), orderId, CurrentActor.name());
         return getOrder(orderId);
     }
 
     @Transactional
     public OrderView confirmPayment(UUID orderId, UUID paymentId, String confirmedBy) {
+        String actor = CurrentActor.name();
         PaymentStatusRow order = jdbc.query(
             "SELECT total, payment_status, preparation_status FROM orders WHERE id = ? FOR UPDATE",
             rs -> rs.next() ? new PaymentStatusRow(
@@ -555,13 +557,13 @@ public class OrderService {
         jdbc.update("""
             UPDATE payments SET status = 'CONFIRMED', confirmed_at = now(), confirmed_by = ?
             WHERE id = ? AND order_id = ?
-            """, confirmedBy.trim(), paymentId, orderId);
+            """, actor, paymentId, orderId);
         PaymentStatus next = resolvePaymentStatus(orderId, order.total());
         jdbc.update("UPDATE orders SET payment_status = ?, updated_at = now() WHERE id = ?", next.name(), orderId);
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, payload)
             VALUES (?, 'ORDER', ?, 'PAYMENT_CONFIRMED', ?, '{}'::jsonb)
-            """, UUID.randomUUID(), orderId, confirmedBy.trim());
+            """, UUID.randomUUID(), orderId, actor);
         return getOrder(orderId);
     }
 
@@ -576,8 +578,8 @@ public class OrderService {
             """, jobId, orderId);
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, payload)
-            VALUES (?, 'ORDER', ?, 'CUSTOMER_ORDER_REPRINT_QUEUED', 'LOCAL_OPERATOR', '{}'::jsonb)
-            """, UUID.randomUUID(), orderId);
+            VALUES (?, 'ORDER', ?, 'CUSTOMER_ORDER_REPRINT_QUEUED', ?, '{}'::jsonb)
+            """, UUID.randomUUID(), orderId, CurrentActor.name());
         return new PrintJobView(jobId, orderId, orderNumber, "CUSTOMER_ORDER", "QUEUED", true, 0, OffsetDateTime.now(), null);
     }
 
