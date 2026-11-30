@@ -41,8 +41,8 @@ These are product requirements. Only features identified in the implementation s
 
 ## Verified release evidence and limits
 
-- Latest confirmed successful baseline before the expanded tests: Desktop Foundation CI, Local API CI, and Repository Validation passed at commit 03b83549.
-- New CI jobs now attempt Windows/macOS native compile and unsigned installer packaging. These builds do not prove interactive GUI operation, database setup, or printer output.
+- At code-triggering commit `fcaf9d3cff62ed3ca4299a835137655136fc3a9a`, the latest observed results were: Local API CI (including the bundled Java 21 runtime + PostgreSQL startup/auth smoke), encrypted Backup and Restore Drill, Repository Validation, and frontend build passed. Desktop Platform Gates and POS Performance Smoke were still running when this evidence snapshot was recorded. Later commits in this PR changed documentation only.
+- Desktop Platform Gates is the single native packaging workflow for Linux, Windows NSIS, and macOS DMG. It bundles Java 21, validates runtime resource paths and the local-token contract, runs Rust tests, and performs a short process-launch smoke on Windows/macOS. These unsigned CI builds do not prove interactive first-run setup, a production upgrade, or printer output.
 - Desktop screens are now wired to the existing API modules, but this does not prove every workflow complete. Reports currently include sales summary and top products; PDF/Excel export, expense/purchase reconciliation, deep links to source transactions, and defensible gross-profit reporting remain open.
 - Physical printers have not been tested. A successful spooler submission is not proof that paper physically printed.
 - k6 CI thresholds are regression signals on a hosted runner, not production benchmark measurements. Sustained peak, burst, soak, multi-terminal LAN, and target-hardware tests remain outstanding.
@@ -62,8 +62,9 @@ See:
 
 ## CI
 
-- Desktop Foundation CI: frontend build plus Windows NSIS and macOS DMG unsigned build jobs.
-- Local API CI: PostgreSQL migrations, JUnit/integration suite, and package. Backup and Restore Drill separately tests the official GPG-encrypted archive and restore path.
+- Desktop Foundation CI: React/TypeScript/Vite build.
+- Desktop Platform Gates: unsigned Linux/Windows/macOS native packages, bundled Java 21 runtime, resource/token contract checks, Rust tests, and Windows/macOS process-launch smoke.
+- Local API CI: PostgreSQL migrations, Maven verification/integration suite, and runtime launch/auth smoke using the bundled Java image. Backup and Restore Drill separately tests the official GPG-encrypted archive and restore path.
 - Performance Smoke: k6 concurrent cashier API workload (20 VUs / 120 seconds by default; configurable on manual run).
 - Repository Validation: static repository checks.
 
