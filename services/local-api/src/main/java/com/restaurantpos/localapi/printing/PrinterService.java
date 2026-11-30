@@ -85,8 +85,12 @@ public class PrinterService {
                 printJobId
             );
             if (locked == null) throw PosException.notFound("Print job was not found.");
-            if (!"CUSTOMER_ORDER".equals(locked.documentType())) {
-                throw PosException.conflict("UNSUPPORTED_PRINT_DOCUMENT", "Only customer order receipts are supported by this printer adapter.");
+            if (!"CUSTOMER_ORDER".equals(locked.documentType())
+                && !"KITCHEN_TICKET".equals(locked.documentType())) {
+                throw PosException.conflict("UNSUPPORTED_PRINT_DOCUMENT", "This print document type is not supported by the local printer adapter.");
+            }
+            if ("CANCELLED".equals(locked.status())) {
+                throw PosException.conflict("PRINT_JOB_CANCELLED", "The order was cancelled before this ticket was sent to the printer.");
             }
             if (!"QUEUED".equals(locked.status()) && !"FAILED".equals(locked.status())) {
                 throw PosException.conflict(
@@ -111,7 +115,9 @@ public class PrinterService {
         // Never hold a DB transaction or row lock while a printer driver is executing.
         try {
             var document = orders.customerDocument(job.orderId());
-            var receiptLines = ReceiptFormatter.customerReceipt(document, settings.get());
+            var receiptLines = "KITCHEN_TICKET".equals(job.documentType())
+                ? ReceiptFormatter.kitchenTicket(document)
+                : ReceiptFormatter.customerReceipt(document, settings.get());
             transport.print(request.printerName(), request.paperWidthMm(), receiptLines);
         } catch (Exception exception) {
             // A preparation failure is retryable too; do not leave the job stuck DISPATCHED.
