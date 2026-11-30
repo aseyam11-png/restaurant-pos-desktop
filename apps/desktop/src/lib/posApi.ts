@@ -100,6 +100,27 @@ export interface PrintJobView {
   lastError?: string | null;
 }
 
+export interface PaymentMethodSummary {
+  method: PaymentMethod;
+  paymentCount: number;
+  confirmedAmount: number;
+  pendingAmount: number;
+  refundedAmount: number;
+}
+
+export interface CashShiftReportRow {
+  id: string;
+  shiftNumber: number;
+  status: "OPEN" | "CLOSED";
+  currency: string;
+  openingCash: number;
+  expectedCash: number;
+  countedCash: number | null;
+  variance: number | null;
+  openedAt: string;
+  closedAt: string | null;
+}
+
 export interface ProductSalesRow {
   productId: string;
   productNumber: number;
@@ -497,6 +518,19 @@ export const posApi = {
     if (to) params.set("to", to);
     return apiRequest<SalesSummary>("GET", `/api/v1/reports/sales/summary?${params.toString()}`);
   },
+  paymentMethods: (from?: string, to?: string) => {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    return apiRequest<PaymentMethodSummary[]>("GET", `/api/v1/reports/sales/payment-methods?${params.toString()}`);
+  },
+  cashShiftHistory: (from?: string, to?: string, limit = 100) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    return apiRequest<CashShiftReportRow[]>("GET", `/api/v1/reports/cash-shifts?${params.toString()}`);
+  },
+
   productSales: (from?: string, to?: string, limit = 20) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (from) params.set("from", from);
@@ -525,7 +559,12 @@ export const posApi = {
     apiRequest<PurchaseView>("POST", "/api/v1/purchases", body, key),
   supplierPayment: (purchaseId: string, body: { amount: number; method: PaymentMethod; recordedBy: string }, key: string) =>
     apiRequest<unknown>("POST", `/api/v1/purchases/${encodeURIComponent(purchaseId)}/payments`, body, key),
-  expenses: (limit = 100) => apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?limit=${limit}`),
+  expenses: (from?: string, to?: string, limit = 200) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    return apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?${params.toString()}`);
+  },
   createExpense: (body: unknown, key: string) =>
     apiRequest<ExpenseView>("POST", "/api/v1/expenses", body, key),
   cashMovements: (shiftId: string) =>

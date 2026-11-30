@@ -272,7 +272,7 @@ export function CashierPage({ enabled, currency, taxRatePercent, onOrderCreated 
           : {}),
       })),
       discountAmount: 0,
-      taxAmount: 0,
+      taxAmount: tax,
       currency,
       payments: paymentRows,
     };

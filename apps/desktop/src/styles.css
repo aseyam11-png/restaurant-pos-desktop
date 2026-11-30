@@ -447,3 +447,16 @@ tbody tr:hover { background: #1d2326; }
 .additional-payment-card .primary-action { margin:0; max-width:220px; }
 .orders-toolbar input { width:min(240px,40vw); }
 @media(max-width:700px) { .additional-payment-card .form-row { grid-template-columns:1fr; } .orders-toolbar input { width:100%; } }
+
+
+.payment-method-report { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0 18px; }
+.payment-method-report-row { min-width:0; padding:12px; border:1px solid #343d41; border-radius:5px; background:#171d20; }
+.payment-method-report-heading { display:flex; justify-content:space-between; align-items:center; gap:9px; color:#e0e3dc; font-size:10px; }
+.payment-method-report-heading small { color:#879397; font-size:8px; }
+.payment-bar-track { height:6px; margin:10px 0; border-radius:6px; background:#2c3539; overflow:hidden; }
+.payment-bar-track i { display:block; height:100%; border-radius:6px; background:#d18a51; }
+.payment-method-report-values { display:grid; gap:5px; color:#9fa9a9; font-size:8px; }
+.payment-method-report-values span { display:flex; justify-content:space-between; gap:7px; }
+.payment-method-report-values b { color:#d6dcd5; font-weight:600; }
+.report-grid-compact { margin:8px 0; }
+@media(max-width:900px) { .payment-method-report { grid-template-columns:1fr; } }

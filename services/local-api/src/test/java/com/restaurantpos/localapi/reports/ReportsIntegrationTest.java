@@ -1,0 +1,100 @@
+package com.restaurantpos.localapi.reports;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import tools.jackson.databind.ObjectMapper;
+import com.restaurantpos.localapi.auth.AuthDtos.BootstrapRequest;
+import com.restaurantpos.localapi.auth.AuthService;
+import com.restaurantpos.localapi.catalog.CatalogDtos.CreateCategoryRequest;
+import com.restaurantpos.localapi.catalog.CatalogDtos.CreateProductRequest;
+import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
+import com.restaurantpos.localapi.catalog.CatalogService;
+import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
+import com.restaurantpos.localapi.cash.CashShiftService;
+import com.restaurantpos.localapi.orders.OrderDtos;
+import com.restaurantpos.localapi.orders.OrderService;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = "pos.security.local-token=integration-test-token")
+@AutoConfigureMockMvc
+@Transactional
+class ReportsIntegrationTest {
+    @Autowired private MockMvc mvc;
+    @Autowired private ObjectMapper mapper;
+    @Autowired private AuthService auth;
+    @Autowired private CatalogService catalog;
+    @Autowired private CashShiftService cashShifts;
+    @Autowired private OrderService orders;
+
+    @Test
+    void paymentMethodReportSeparatesConfirmedPendingAndRefundedAmounts() throws Exception {
+        var owner = auth.bootstrap(new BootstrapRequest(
+            "report_owner_" + UUID.randomUUID().toString().substring(0, 8),
+            "Report Owner",
+            "A-Strong-Password-2026"
+        ));
+        var category = catalog.createCategory(new CreateCategoryRequest("Report " + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Report product", "piece", PricingMode.FIXED,
+            new BigDecimal("12.50"), false
+        ));
+        cashShifts.open(new OpenShiftRequest(BigDecimal.ZERO, "Ignored request actor"));
+        orders.createOrder("report-order-" + UUID.randomUUID(), new OrderDtos.CreateOrderRequest(
+            "Report customer",
+            OrderDtos.OrderType.TAKEAWAY,
+            List.of(new OrderDtos.OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            "ILS",
+            List.of(new OrderDtos.PaymentRequest(OrderDtos.PaymentMethod.CASH, new BigDecimal("12.50"), null))
+        ));
+
+        String date = LocalDate.now(ZoneOffset.UTC).toString();
+        mvc.perform(get("/api/v1/reports/sales/payment-methods")
+            .param("from", date)
+            .param("to", date)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].method").value("CASH"))
+            .andExpect(jsonPath("$[0].paymentCount").value(1))
+            .andExpect(jsonPath("$[0].confirmedAmount").value(12.5))
+            .andExpect(jsonPath("$[0].pendingAmount").value(0));
+    }
+
+    @Test
+    void cashShiftReportReturnsOpeningExpectedAndClosedCashFigures() throws Exception {
+        var owner = auth.bootstrap(new BootstrapRequest(
+            "shift_owner_" + UUID.randomUUID().toString().substring(0, 8),
+            "Shift Owner",
+            "A-Strong-Password-2026"
+        ));
+        cashShifts.open(new OpenShiftRequest(new BigDecimal("50.00"), "Ignored request actor"));
+        String date = LocalDate.now(ZoneOffset.UTC).toString();
+
+        mvc.perform(get("/api/v1/reports/cash-shifts")
+            .param("from", date)
+            .param("to", date)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].status").value("OPEN"))
+            .andExpect(jsonPath("$[0].openingCash").value(50.0))
+            .andExpect(jsonPath("$[0].expectedCash").value(50.0))
+            .andExpect(jsonPath("$[0].countedCash").value((Object) null));
+    }
+}

@@ -120,6 +120,92 @@ public class ReportsController {
         );
     }
 
+    @GetMapping("/sales/payment-methods")
+    public List<PaymentMethodSummary> paymentMethods(
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to
+    ) {
+        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
+        LocalDate end = to == null ? start : to;
+        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
+            throw new IllegalArgumentException("Invalid reporting date range.");
+        }
+        OffsetDateTime startAt = start.atStartOfDay().atOffset(ZoneOffset.UTC);
+        OffsetDateTime endAt = end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        return jdbc.query(
+            """
+            SELECT p.method,
+              COUNT(*) AS payment_count,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'CONFIRMED'), 0) AS confirmed_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'PENDING_CONFIRMATION'), 0) AS pending_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'REFUNDED'), 0) AS refunded_amount
+            FROM payments p
+            JOIN orders o ON o.id = p.order_id
+            WHERE o.created_at >= ? AND o.created_at < ?
+            GROUP BY p.method
+            ORDER BY p.method
+            """,
+            (rs, row) -> new PaymentMethodSummary(
+                rs.getString("method"),
+                rs.getLong("payment_count"),
+                rs.getBigDecimal("confirmed_amount"),
+                rs.getBigDecimal("pending_amount"),
+                rs.getBigDecimal("refunded_amount")
+            ),
+            startAt, endAt
+        );
+    }
+
+    @GetMapping("/cash-shifts")
+    public List<CashShiftRow> cashShifts(
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(defaultValue = "100") int limit
+    ) {
+        LocalDate start = from == null ? LocalDate.now(ZoneOffset.UTC) : from;
+        LocalDate end = to == null ? start : to;
+        if (end.isBefore(start) || end.isAfter(start.plusDays(366))) {
+            throw new IllegalArgumentException("Invalid reporting date range.");
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        return jdbc.query(
+            """
+            SELECT id, shift_no, status, currency, opening_cash, expected_cash,
+                   counted_cash, variance, opened_at, closed_at
+            FROM cash_shifts
+            WHERE opened_at >= ? AND opened_at < ?
+            ORDER BY opened_at DESC
+            LIMIT ?
+            """,
+            (rs, row) -> new CashShiftRow(
+                rs.getObject("id", UUID.class),
+                rs.getLong("shift_no"),
+                rs.getString("status"),
+                rs.getString("currency").trim(),
+                rs.getBigDecimal("opening_cash"),
+                rs.getBigDecimal("expected_cash"),
+                rs.getBigDecimal("counted_cash"),
+                rs.getBigDecimal("variance"),
+                rs.getObject("opened_at", OffsetDateTime.class),
+                rs.getObject("closed_at", OffsetDateTime.class)
+            ),
+            start.atStartOfDay().atOffset(ZoneOffset.UTC),
+            end.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC),
+            safeLimit
+        );
+    }
+
+    public record PaymentMethodSummary(
+        String method, long paymentCount, BigDecimal confirmedAmount,
+        BigDecimal pendingAmount, BigDecimal refundedAmount
+    ) {}
+
+    public record CashShiftRow(
+        UUID id, long shiftNumber, String status, String currency,
+        BigDecimal openingCash, BigDecimal expectedCash, BigDecimal countedCash,
+        BigDecimal variance, OffsetDateTime openedAt, OffsetDateTime closedAt
+    ) {}
+
     public record SalesSummary(
         LocalDate from,
         LocalDate to,

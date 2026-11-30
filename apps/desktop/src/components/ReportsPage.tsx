@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { posApi, type ProductSalesRow, type SalesSummary } from "../lib/posApi";
+import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseView, type SalesSummary } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
 
@@ -23,7 +23,11 @@ export function ReportsPage({ enabled, currency }: Props) {
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const [summary, setSummary] = useState<SalesSummary | null>(null);
-  const [products, setProducts] = useState<ProductSalesRow[]>([]);
+  const [products, setProducts] = useState<ProductSalesRow[]>([]); 
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodSummary[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseView[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseView[]>([]);
+  const [shifts, setShifts] = useState<CashShiftReportRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -35,12 +39,24 @@ export function ReportsPage({ enabled, currency }: Props) {
     setBusy(true);
     setNotice("");
     try {
-      const [summaryResult, productRows] = await Promise.all([
+      const [summaryResult, productRows, methodRows, purchaseRows, expenseRows, shiftRows] = await Promise.all([
         posApi.salesSummary(from, to),
         posApi.productSales(from, to, 20),
+        posApi.paymentMethods(from, to),
+        posApi.purchases(200),
+        posApi.expenses(from + "T00:00:00Z", to + "T23:59:59.999Z", 200),
+        posApi.cashShiftHistory(from, to, 200),
       ]);
+      const inRangePurchases = purchaseRows.filter((row) => {
+        const date = new Date(row.purchasedAt).toISOString().slice(0, 10);
+        return date >= from && date <= to;
+      });
       setSummary(summaryResult);
       setProducts(productRows);
+      setPaymentMethods(methodRows);
+      setPurchases(inRangePurchases);
+      setExpenses(expenseRows);
+      setShifts(shiftRows);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -72,6 +88,60 @@ export function ReportsPage({ enabled, currency }: Props) {
             <article><small>التحصيلات المؤكدة</small><strong>{money(summary.confirmedCollections, currency)}</strong><span>دفعات مؤكدة فقط</span></article>
             <article><small>دفعات بانتظار التأكيد</small><strong>{money(summary.pendingConfirmations, currency)}</strong><span>محفظة أو بطاقة خارجية</span></article>
             <article><small>المبالغ المستردة</small><strong>{money(summary.refundedAmount, currency)}</strong><span>الاستردادات المسجلة</span></article>
+          </div>
+          <div className="panel-subheading"><h3>التحصيل حسب طريقة الدفع</h3><span>الدفعات المؤكدة والمعلّقة والمستردة</span></div>
+          <div className="payment-method-report">
+            {paymentMethods.map((row) => {
+              const confirmed = Number(row.confirmedAmount || 0);
+              const pending = Number(row.pendingAmount || 0);
+              const refunded = Number(row.refundedAmount || 0);
+              const max = Math.max(1, ...paymentMethods.map((item) => Number(item.confirmedAmount || 0) + Number(item.pendingAmount || 0)));
+              const label = row.method === "CASH" ? "نقدي" : row.method === "WALLET" ? "محفظة" : "بطاقة";
+              return (
+                <article key={row.method} className="payment-method-report-row">
+                  <div className="payment-method-report-heading"><strong>{label}</strong><small>{row.paymentCount} دفعة</small></div>
+                  <div className="payment-bar-track"><i style={{ width: ((confirmed + pending) / max * 100) + "%" }} /></div>
+                  <div className="payment-method-report-values"><span>مؤكد: <b>{money(confirmed, currency)}</b></span><span>معلّق: <b>{money(pending, currency)}</b></span><span>مسترد: <b>{money(refunded, currency)}</b></span></div>
+                </article>
+              );
+            })}
+            {!paymentMethods.length && <p className="empty-table">لا توجد دفعات خلال الفترة.</p>}
+          </div>
+
+          <div className="panel-subheading"><h3>المشتريات والموردون</h3><span>آخر 200 عملية مشتريات ضمن الفترة</span></div>
+          <div className="table-scroll">
+            <table><thead><tr><th>رقم الشراء</th><th>المورد</th><th>التاريخ</th><th>الحالة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead>
+              <tbody>
+                {purchases.map((purchase) => <tr key={purchase.id}>
+                  <td>#{purchase.purchaseNumber}</td><td>{purchase.supplierId || "—"}</td><td>{new Date(purchase.purchasedAt).toLocaleDateString("ar-PS")}</td><td>{purchase.paymentStatus}</td><td>{money(purchase.total, purchase.currency)}</td><td>{money(purchase.paidAmount, purchase.currency)}</td><td>{money(purchase.dueAmount, purchase.currency)}</td>
+                </tr>)}
+                {!purchases.length && <tr><td colSpan={7} className="empty-table">لا توجد مشتريات ضمن النطاق المعروض.</td></tr>}
+              </tbody></table>
+          </div>
+
+          <div className="panel-subheading"><h3>المصروفات</h3><span>{expenses.length} عملية</span></div>
+          <div className="report-grid report-grid-compact">
+            <article><small>إجمالي المصروفات المعروضة</small><strong>{money(expenses.reduce((sum, item) => sum + item.amount, 0), currency)}</strong><span>حسب سجل المصروفات خلال الفترة</span></article>
+          </div>
+          <div className="table-scroll">
+            <table><thead><tr><th>التصنيف</th><th>الوصف</th><th>التاريخ</th><th>طريقة الدفع</th><th>المبلغ</th><th>المسجل بواسطة</th></tr></thead>
+              <tbody>
+                {expenses.map((expense) => <tr key={expense.id}>
+                  <td>{expense.category}</td><td>{expense.description}</td><td>{new Date(expense.incurredAt).toLocaleString("ar-PS")}</td><td>{expense.paymentMethod}</td><td>{money(expense.amount, expense.currency)}</td><td>{expense.createdBy}</td>
+                </tr>)}
+                {!expenses.length && <tr><td colSpan={6} className="empty-table">لا توجد مصروفات خلال الفترة.</td></tr>}
+              </tbody></table>
+          </div>
+
+          <div className="panel-subheading"><h3>الورديات والصندوق</h3><span>{shifts.length} وردية</span></div>
+          <div className="table-scroll">
+            <table><thead><tr><th>الوردية</th><th>الحالة</th><th>وقت الفتح</th><th>الرصيد الافتتاحي</th><th>المتوقع</th><th>المعدود</th><th>العجز / الزيادة</th></tr></thead>
+              <tbody>
+                {shifts.map((shift) => <tr key={shift.id}>
+                  <td>#{shift.shiftNumber}</td><td>{shift.status}</td><td>{new Date(shift.openedAt).toLocaleString("ar-PS")}</td><td>{money(shift.openingCash, shift.currency)}</td><td>{money(shift.expectedCash, shift.currency)}</td><td>{shift.countedCash === null ? "لم تغلق" : money(shift.countedCash, shift.currency)}</td><td>{shift.variance === null ? "—" : money(shift.variance, shift.currency)}</td>
+                </tr>)}
+                {!shifts.length && <tr><td colSpan={7} className="empty-table">لا توجد ورديات خلال الفترة.</td></tr>}
+              </tbody></table>
           </div>
           <div className="report-note">
             المنطقة الزمنية التي يستخدمها endpoint الحالي: {summary.reportingTimeZone}. لا يعرض هذا التقرير صافي الربح؛ لا توجد بعد تسوية محاسبية كاملة لتكاليف البضاعة والمصروفات والمخزون. كذلك لا تساوِ بين قيمة الطلبات والتحصيل الفعلي.
