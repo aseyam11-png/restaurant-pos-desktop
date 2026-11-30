@@ -130,7 +130,7 @@ fn start_local_api(
         .arg(jar_path)
         .env("POS_BIND_ADDRESS", "127.0.0.1")
         .env("POS_LOCAL_API_PORT", "17890")
-        .env("POS_SECURITY_LOCAL_TOKEN", token)
+        .env("POS_LOCAL_TOKEN", token)
         .env(
             "POS_DB_URL",
             format!("jdbc:postgresql://{}:{}/{}", database.host, database.port, database.database),
