@@ -8,7 +8,7 @@ on:
       - "scripts/desktop/**"
       - ".github/workflows/**"
   push:
-    branches: ["main", "phase-0/**"]
+    branches: ["main"]
     paths:
       - "apps/desktop/**"
       - "services/local-api/**"
@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: desktop-platform-gates-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   platform-build:
