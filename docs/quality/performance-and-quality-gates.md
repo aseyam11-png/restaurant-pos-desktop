@@ -19,9 +19,11 @@ Keep separate measurements for UI response, durable DB commit, print enqueue, OS
 Define catalog size, average order lines, transactions/hour, peak burst, terminal count, report range, and reference hardware. Test expected load, sustained peak, burst above peak, long-running soak, DB growth, and report-heavy workloads.
 
 ## Automated CI regression gates
-- Desktop Foundation CI builds the React frontend on Linux and compiles/tests/packages native Windows NSIS and macOS DMG targets. These are unsigned build artifacts; the jobs do not prove interactive GUI behavior or notarization.
-- Local API CI runs PostgreSQL migrations and JUnit integration tests, then verifies a custom-format backup can be restored into a separate empty database and a known row matches.
-- Performance Smoke uses k6 with 10 concurrent virtual cashiers for 60 seconds by default. It checks order creation, catalog reads, idempotent replay, HTTP failure rate, and coarse hosted-runner latency. It is a regression guard, not a measurement on the store's target hardware.
+- Desktop Foundation CI performs the React/TypeScript/Vite frontend build.
+- Desktop Platform Gates builds unsigned Linux, Windows NSIS, and macOS DMG packages. It creates a Java 21 runtime image with jlink, validates the Tauri resource mapping and local-token environment contract, runs Rust tests, and performs a short native process-launch smoke on Windows/macOS. It does not prove an interactive first-run database setup or physical printer output.
+- Local API CI runs PostgreSQL migrations, Maven verification and integration tests, then starts the packaged API using a separately generated Java 21 runtime image. It verifies the health endpoint and the token-protected setup-status endpoint.
+- Backup and Restore Drill validates the encrypted GPG archive round trip into a separate empty PostgreSQL database and verifies a known restored row.
+- Performance Smoke uses k6 with 20 concurrent virtual cashiers for 120 seconds by default. It checks order creation, catalog reads, idempotent replay, HTTP failure rate, and hosted-runner latency thresholds. It is a regression guard, not a measurement on the store's target hardware.
 
 ## Required tests
 - Unit/integration tests for pricing modes, totals, cancel, payment, refund, audit history.
