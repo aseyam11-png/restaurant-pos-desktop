@@ -11,7 +11,8 @@ import com.restaurantpos.localapi.printing.PrinterDtos.*;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @Service
 public class PrinterService {
@@ -19,17 +20,20 @@ public class PrinterService {
     private final LocalPrintTransport transport;
     private final OrderService orders;
     private final StoreSettingsService settings;
+    private final TransactionTemplate transactions;
 
     public PrinterService(
         JdbcTemplate jdbc,
         LocalPrintTransport transport,
         OrderService orders,
-        StoreSettingsService settings
+        StoreSettingsService settings,
+        PlatformTransactionManager transactionManager
     ) {
         this.jdbc = jdbc;
         this.transport = transport;
         this.orders = orders;
         this.settings = settings;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     public List<PrinterView> listPrinters() {
@@ -56,60 +60,69 @@ public class PrinterService {
         }
     }
 
-    @Transactional
     public PrintJobView dispatch(UUID printJobId, DispatchPrintRequest request) {
         JavaxPrintTransport.validateWidth(request.paperWidthMm());
-        JobRow job = jdbc.query("""
-            SELECT j.id, j.order_id, o.order_no, j.document_type, j.status,
-                   j.is_reprint, j.attempts, j.created_at, j.last_error
-            FROM print_jobs j
-            JOIN orders o ON o.id = j.order_id
-            WHERE j.id = ?
-            FOR UPDATE OF j
-            """,
-            rs -> rs.next() ? new JobRow(
-                rs.getObject("id", UUID.class),
-                rs.getObject("order_id", UUID.class),
-                rs.getLong("order_no"),
-                rs.getString("document_type"),
-                rs.getString("status"),
-                rs.getBoolean("is_reprint"),
-                rs.getInt("attempts"),
-                rs.getObject("created_at", java.time.OffsetDateTime.class),
-                rs.getString("last_error")
-            ) : null,
-            printJobId
-        );
-        if (job == null) throw PosException.notFound("Print job was not found.");
-        if (!"CUSTOMER_ORDER".equals(job.documentType())) {
-            throw PosException.conflict("UNSUPPORTED_PRINT_DOCUMENT", "Only customer order receipts are supported by this printer adapter.");
-        }
-        if (!"QUEUED".equals(job.status()) && !"FAILED".equals(job.status())) {
-            throw PosException.conflict(
-                "PRINT_JOB_NOT_RETRYABLE",
-                "This job has already been handed to the operating-system spooler or is in an unknown physical-output state. Create an explicit reprint job instead."
+        JobRow job = transactions.execute(transactionStatus -> {
+            JobRow locked = jdbc.query("""
+                SELECT j.id, j.order_id, o.order_no, j.document_type, j.status,
+                       j.is_reprint, j.attempts, j.created_at, j.last_error
+                FROM print_jobs j
+                JOIN orders o ON o.id = j.order_id
+                WHERE j.id = ?
+                FOR UPDATE OF j
+                """,
+                rs -> rs.next() ? new JobRow(
+                    rs.getObject("id", UUID.class),
+                    rs.getObject("order_id", UUID.class),
+                    rs.getLong("order_no"),
+                    rs.getString("document_type"),
+                    rs.getString("status"),
+                    rs.getBoolean("is_reprint"),
+                    rs.getInt("attempts"),
+                    rs.getObject("created_at", java.time.OffsetDateTime.class),
+                    rs.getString("last_error")
+                ) : null,
+                printJobId
             );
-        }
+            if (locked == null) throw PosException.notFound("Print job was not found.");
+            if (!"CUSTOMER_ORDER".equals(locked.documentType())) {
+                throw PosException.conflict("UNSUPPORTED_PRINT_DOCUMENT", "Only customer order receipts are supported by this printer adapter.");
+            }
+            if (!"QUEUED".equals(locked.status()) && !"FAILED".equals(locked.status())) {
+                throw PosException.conflict(
+                    "PRINT_JOB_NOT_RETRYABLE",
+                    "This job has already been handed to the operating-system spooler or is in an unknown physical-output state. Create an explicit reprint job instead."
+                );
+            }
+            int claimed = jdbc.update("""
+                UPDATE print_jobs
+                SET status = 'DISPATCHED', attempts = attempts + 1,
+                    dispatched_at = now(), last_error = NULL
+                WHERE id = ? AND status IN ('QUEUED', 'FAILED')
+                """, printJobId);
+            if (claimed != 1) {
+                throw PosException.conflict("PRINT_JOB_ALREADY_CLAIMED", "Another request already claimed this print job.");
+            }
+            return locked;
+        });
+        if (job == null) throw PosException.notFound("Print job was not found.");
 
+        // The claim is committed before touching the OS spooler. Never hold a DB
+        // transaction or row lock while a printer driver is executing.
         var document = orders.customerDocument(job.orderId());
         var receiptLines = ReceiptFormatter.customerReceipt(document, settings.get());
         try {
             transport.print(request.printerName(), request.paperWidthMm(), receiptLines);
-            jdbc.update("""
-                UPDATE print_jobs
-                SET status = 'DISPATCHED', attempts = attempts + 1,
-                    dispatched_at = now(), last_error = NULL
-                WHERE id = ?
-                """, printJobId);
         } catch (Exception exception) {
-            jdbc.update("""
-                UPDATE print_jobs
-                SET status = 'FAILED', attempts = attempts + 1,
-                    dispatched_at = now(), last_error = ?
-                WHERE id = ?
-                """, safeMessage(exception), printJobId);
+            transactions.executeWithoutResult(transactionStatus ->
+                jdbc.update("""
+                    UPDATE print_jobs
+                    SET status = 'FAILED', last_error = ?
+                    WHERE id = ? AND status = 'DISPATCHED'
+                    """, safeMessage(exception), printJobId)
+            );
         }
-        return findJob(printJobId);
+        return transactions.execute(transactionStatus -> findJob(printJobId));
     }
 
     private PrintJobView findJob(UUID id) {
