@@ -498,17 +498,6 @@ public class OrderService {
             throw PosException.conflict("INVALID_PREPARATION_TRANSITION", "The requested preparation status transition is not allowed.");
         }
         if (nextStatus == PreparationStatus.DELIVERED) {
-            String paymentStatus = jdbc.query(
-                "SELECT payment_status FROM orders WHERE id = ?",
-                rs -> rs.next() ? rs.getString(1) : null,
-                orderId
-            );
-            if (!"PAID".equals(paymentStatus)) {
-                throw PosException.conflict(
-                    "PAYMENT_NOT_SETTLED",
-                    "An order cannot be marked as delivered until its full payment is confirmed."
-                );
-            }
             UUID diningTableId = jdbc.query(
                 "SELECT dining_table_id FROM orders WHERE id = ?",
                 rs -> rs.next() ? rs.getObject(1, UUID.class) : null,

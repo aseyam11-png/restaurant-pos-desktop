@@ -138,10 +138,6 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
     if (!selectedOrder) return;
     const next = nextPreparation(selectedOrder.preparationStatus);
     if (!next) return;
-    if (next === "DELIVERED" && selectedOrder.paymentStatus !== "PAID") {
-      setNotice({ kind: "error", message: "لا يمكن تسليم الطلب قبل تأكيد كامل المبلغ المستحق." });
-      return;
-    }
     setBusy(true);
     setNotice(null);
     try {
@@ -332,9 +328,14 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 ))}
                 {!selectedOrder.payments.length && <p className="form-hint">لم تُسجل دفعات لهذا الطلب.</p>}
               </div>
+              {selectedOrder.paymentStatus !== "PAID" && selectedOrder.paymentStatus !== "REFUNDED" && (
+                <div className="inline-notice warning">
+                  حالة التحصيل: {selectedOrder.paymentStatus}. يمكن أن يختلف توقيت التسليم عن توقيت التحصيل في طلبات الطاولات والتوصيل. هذه الواجهة لا تدعم بعد إضافة دفعة جديدة بعد إنشاء الطلب؛ لا تعتبر الطلب مسوّى حتى يظهر PAID.
+                </div>
+              )}
               <div className="order-operations">
                 {nextPreparation(selectedOrder.preparationStatus) && (
-                  <button className="secondary-action" type="button" onClick={() => void changeStatus()} disabled={busy || (nextPreparation(selectedOrder.preparationStatus) === "DELIVERED" && selectedOrder.paymentStatus !== "PAID")}>
+                  <button className="secondary-action" type="button" onClick={() => void changeStatus()} disabled={busy}>
                     نقل الحالة إلى {preparationName(nextPreparation(selectedOrder.preparationStatus)!)}
                   </button>
                 )}
