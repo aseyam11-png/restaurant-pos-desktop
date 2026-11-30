@@ -11,7 +11,6 @@ import java.util.UUID;
 import com.restaurantpos.localapi.api.PosException;
 import com.restaurantpos.localapi.cash.CashShiftDtos.*;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,18 +33,20 @@ public class CashShiftService {
     }
 
     private final JdbcTemplate jdbc;
-    private final String currency;
 
-    public CashShiftService(
-        JdbcTemplate jdbc,
-        @Value("${pos.currency:ILS}") String currency
-    ) {
+    public CashShiftService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.currency = currency.toUpperCase(java.util.Locale.ROOT);
     }
 
     @Transactional
     public CashShiftView open(OpenShiftRequest request) {
+        String currency = jdbc.query(
+            "SELECT setting_value FROM store_settings WHERE setting_key = 'currency' FOR SHARE",
+            rs -> rs.next() ? rs.getString(1).trim().toUpperCase(java.util.Locale.ROOT) : null
+        );
+        if (currency == null) {
+            throw new IllegalStateException("The store currency setting is missing.");
+        }
         BigDecimal opening = money(request.openingCash());
         UUID id = UUID.randomUUID();
         jdbc.update("""
