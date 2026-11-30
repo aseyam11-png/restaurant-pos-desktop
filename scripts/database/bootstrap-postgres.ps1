@@ -85,7 +85,7 @@ try {
     if ($databaseExists.Trim() -eq "1") {
         $databaseSql = 'ALTER DATABASE "{0}" OWNER TO "{1}";' -f $Database, $MigratorUser
     } else {
-        $databaseSql = 'CREATE DATABASE "{0}" OWNER TO "{1}";' -f $Database, $MigratorUser
+        $databaseSql = 'CREATE DATABASE "{0}" OWNER "{1}";' -f $Database, $MigratorUser
     }
     & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d postgres -c $databaseSql
     if ($LASTEXITCODE -ne 0) { throw "Could not create or assign the application database." }
