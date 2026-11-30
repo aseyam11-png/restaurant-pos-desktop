@@ -233,6 +233,10 @@ public class OrderService {
             INSERT INTO print_jobs(id, order_id, document_type, status, is_reprint)
             VALUES (?, ?, 'CUSTOMER_ORDER', 'QUEUED', FALSE)
             """, UUID.randomUUID(), orderId);
+        jdbc.update("""
+            INSERT INTO print_jobs(id, order_id, document_type, status, is_reprint)
+            VALUES (?, ?, 'KITCHEN_TICKET', 'QUEUED', FALSE)
+            """, UUID.randomUUID(), orderId);
 
         jdbc.update(
             "UPDATE order_idempotency SET order_id = ? WHERE idempotency_key = ?",
@@ -396,6 +400,11 @@ public class OrderService {
         if (diningTableId != null) {
             jdbc.update("UPDATE dining_tables SET status = 'AVAILABLE', updated_at = now() WHERE id = ?", diningTableId);
         }
+        jdbc.update("""
+            UPDATE print_jobs
+            SET status = 'CANCELLED', last_error = 'Order cancelled before print dispatch'
+            WHERE order_id = ? AND status IN ('QUEUED', 'FAILED')
+            """, orderId);
         jdbc.update("""
             INSERT INTO audit_events(id, aggregate_type, aggregate_id, event_type, actor, reason, payload)
             VALUES (?, 'ORDER', ?, 'ORDER_CANCELLED', ?, ?, '{}'::jsonb)
