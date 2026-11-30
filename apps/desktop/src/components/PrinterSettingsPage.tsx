@@ -3,7 +3,6 @@ import {
   posApi,
   type LocalPrinter,
   type PrinterProfile,
-  type PrinterSettings,
   type PrinterTestResult,
 } from "../lib/posApi";
 
