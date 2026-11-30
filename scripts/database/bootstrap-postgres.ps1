@@ -101,6 +101,8 @@ GRANT CONNECT ON DATABASE "$Database" TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE ON TABLES TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
+  REVOKE DELETE ON TABLES FROM "$RuntimeUser";
+ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO "$RuntimeUser";
 "@
     $databaseSetupSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
