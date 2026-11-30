@@ -1,0 +1,147 @@
+package com.restaurantpos.localapi.printing;
+
+import java.util.List;
+import java.util.UUID;
+
+import com.restaurantpos.localapi.api.PosException;
+import com.restaurantpos.localapi.orders.OrderDtos.PrintJobView;
+import com.restaurantpos.localapi.orders.OrderService;
+import com.restaurantpos.localapi.settings.StoreSettingsService;
+import com.restaurantpos.localapi.printing.PrinterDtos.*;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PrinterService {
+    private final JdbcTemplate jdbc;
+    private final LocalPrintTransport transport;
+    private final OrderService orders;
+    private final StoreSettingsService settings;
+
+    public PrinterService(
+        JdbcTemplate jdbc,
+        LocalPrintTransport transport,
+        OrderService orders,
+        StoreSettingsService settings
+    ) {
+        this.jdbc = jdbc;
+        this.transport = transport;
+        this.orders = orders;
+        this.settings = settings;
+    }
+
+    public List<PrinterView> listPrinters() {
+        return transport.listPrinters();
+    }
+
+    public PrinterTestResult testPrinter(PrinterTestRequest request) {
+        JavaxPrintTransport.validateWidth(request.paperWidthMm());
+        try {
+            transport.print(
+                request.printerName(),
+                request.paperWidthMm(),
+                ReceiptFormatter.testPage(settings.get().businessName(), request.paperWidthMm())
+            );
+            return new PrinterTestResult(
+                true, request.printerName(), request.paperWidthMm(), "DISPATCHED",
+                "The operating-system print API accepted the test job. Confirm paper output at the printer."
+            );
+        } catch (Exception exception) {
+            return new PrinterTestResult(
+                false, request.printerName(), request.paperWidthMm(), "FAILED",
+                safeMessage(exception)
+            );
+        }
+    }
+
+    @Transactional
+    public PrintJobView dispatch(UUID printJobId, DispatchPrintRequest request) {
+        JavaxPrintTransport.validateWidth(request.paperWidthMm());
+        JobRow job = jdbc.query("""
+            SELECT j.id, j.order_id, o.order_no, j.document_type, j.status,
+                   j.is_reprint, j.attempts, j.created_at, j.last_error
+            FROM print_jobs j
+            JOIN orders o ON o.id = j.order_id
+            WHERE j.id = ?
+            FOR UPDATE OF j
+            """,
+            rs -> rs.next() ? new JobRow(
+                rs.getObject("id", UUID.class),
+                rs.getObject("order_id", UUID.class),
+                rs.getLong("order_no"),
+                rs.getString("document_type"),
+                rs.getString("status"),
+                rs.getBoolean("is_reprint"),
+                rs.getInt("attempts"),
+                rs.getObject("created_at", java.time.OffsetDateTime.class),
+                rs.getString("last_error")
+            ) : null,
+            printJobId
+        );
+        if (job == null) throw PosException.notFound("Print job was not found.");
+        if (!"CUSTOMER_ORDER".equals(job.documentType())) {
+            throw PosException.conflict("UNSUPPORTED_PRINT_DOCUMENT", "Only customer order receipts are supported by this printer adapter.");
+        }
+        if (!"QUEUED".equals(job.status()) && !"FAILED".equals(job.status())) {
+            throw PosException.conflict(
+                "PRINT_JOB_NOT_RETRYABLE",
+                "This job has already been handed to the operating-system spooler or is in an unknown physical-output state. Create an explicit reprint job instead."
+            );
+        }
+
+        var document = orders.customerDocument(job.orderId());
+        var receiptLines = ReceiptFormatter.customerReceipt(document, settings.get());
+        try {
+            transport.print(request.printerName(), request.paperWidthMm(), receiptLines);
+            jdbc.update("""
+                UPDATE print_jobs
+                SET status = 'DISPATCHED', attempts = attempts + 1,
+                    dispatched_at = now(), last_error = NULL
+                WHERE id = ?
+                """, printJobId);
+        } catch (Exception exception) {
+            jdbc.update("""
+                UPDATE print_jobs
+                SET status = 'FAILED', attempts = attempts + 1,
+                    dispatched_at = now(), last_error = ?
+                WHERE id = ?
+                """, safeMessage(exception), printJobId);
+        }
+        return findJob(printJobId);
+    }
+
+    private PrintJobView findJob(UUID id) {
+        return jdbc.query("""
+            SELECT j.id, j.order_id, o.order_no, j.document_type, j.status,
+                   j.is_reprint, j.attempts, j.created_at, j.last_error
+            FROM print_jobs j JOIN orders o ON o.id = j.order_id
+            WHERE j.id = ?
+            """,
+            rs -> rs.next() ? new PrintJobView(
+                rs.getObject("id", UUID.class),
+                rs.getObject("order_id", UUID.class),
+                rs.getLong("order_no"),
+                rs.getString("document_type"),
+                rs.getString("status"),
+                rs.getBoolean("is_reprint"),
+                rs.getInt("attempts"),
+                rs.getObject("created_at", java.time.OffsetDateTime.class),
+                rs.getString("last_error")
+            ) : null,
+            id
+        );
+    }
+
+    private static String safeMessage(Exception exception) {
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) return "The operating-system print spooler rejected the job.";
+        return message.length() > 500 ? message.substring(0, 500) : message;
+    }
+
+    private record JobRow(
+        UUID id, UUID orderId, long orderNumber, String documentType, String status,
+        boolean reprint, int attempts, java.time.OffsetDateTime createdAt, String lastError
+    ) {}
+}
