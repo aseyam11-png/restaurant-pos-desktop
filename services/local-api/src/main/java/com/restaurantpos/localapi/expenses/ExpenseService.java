@@ -15,20 +15,21 @@ import com.restaurantpos.localapi.cash.CashShiftService.Direction;
 import com.restaurantpos.localapi.cash.CashShiftService.MovementType;
 import com.restaurantpos.localapi.expenses.ExpenseDtos.*;
 import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ExpenseService {
- private final JdbcTemplate jdbc;private final CashShiftService cash;private final String currency;
- public ExpenseService(JdbcTemplate jdbc,CashShiftService cash,@Value("${pos.currency:ILS}")String currency){this.jdbc=jdbc;this.cash=cash;this.currency=currency.toUpperCase(Locale.ROOT);}
+ private final JdbcTemplate jdbc;private final CashShiftService cash;
+ public ExpenseService(JdbcTemplate jdbc,CashShiftService cash){this.jdbc=jdbc;this.cash=cash;}
  @Transactional
  public ExpenseView create(String key,CreateExpenseRequest request){
   if(key==null||key.isBlank()||key.length()>128)throw PosException.badRequest("IDEMPOTENCY_KEY_REQUIRED","Idempotency-Key is required.");
   String hash=hash(request);
   int inserted=jdbc.update("INSERT INTO expense_idempotency(idempotency_key,request_hash) VALUES(?,?) ON CONFLICT DO NOTHING",key,hash);
   if(inserted==0){Existing e=jdbc.queryForObject("SELECT request_hash,expense_id FROM expense_idempotency WHERE idempotency_key=?",(rs,row)->new Existing(rs.getString(1),rs.getObject(2,UUID.class)),key);if(!hash.equals(e.hash()))throw PosException.conflict("IDEMPOTENCY_KEY_REUSED","This key was already used with a different expense.");if(e.expenseId()==null)throw PosException.conflict("IDEMPOTENCY_IN_PROGRESS","The original expense is still processing.");return get(e.expenseId());}
+  String currency=jdbc.query("SELECT setting_value FROM store_settings WHERE setting_key='currency' FOR SHARE",rs->rs.next()?rs.getString(1).trim().toUpperCase(Locale.ROOT):null);
+  if(currency==null)throw new IllegalStateException("The store currency setting is missing.");
   BigDecimal amount=money(request.amount());UUID shiftId=request.paymentMethod()==PaymentMethod.CASH?cash.requireOpenShiftForUpdate():null;UUID id=UUID.randomUUID();
   OffsetDateTime incurred=request.incurredAt()==null?OffsetDateTime.now():request.incurredAt();
   jdbc.update("INSERT INTO expenses(id,category,description,amount,currency,payment_method,cash_shift_id,incurred_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)",id,request.category().trim(),request.description().trim(),amount,currency,request.paymentMethod().name(),shiftId,incurred,CurrentActor.name());
