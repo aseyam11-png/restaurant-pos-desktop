@@ -41,8 +41,6 @@ public class ReportsController {
         @RequestParam(required = false) LocalDate to
     ) {
         DateRange range = dateRange(from, to);
-        LocalDate start = range.start();
-        LocalDate end = range.end();
         OffsetDateTime startAt = range.startAt();
         OffsetDateTime endAt = range.endAt();
 
@@ -104,8 +102,6 @@ public class ReportsController {
         @RequestParam(defaultValue = "50") int limit
     ) {
         DateRange range = dateRange(from, to);
-        LocalDate start = range.start();
-        LocalDate end = range.end();
         int safeLimit = Math.max(1, Math.min(limit, 200));
         return jdbc.query(
             """
