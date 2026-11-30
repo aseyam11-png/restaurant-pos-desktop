@@ -575,7 +575,7 @@ public class OrderService {
         if ("CANCELLED".equals(order.preparationStatus())) {
             throw PosException.conflict("CANCELLED_ORDER_PAYMENT", "A cancelled order cannot accept additional payments.");
         }
-        if ("REFUNDED".equals(order.paymentStatus())) {
+        if ("REFUNDED".equals(order.status())) {
             throw PosException.conflict("REFUNDED_ORDER_PAYMENT", "A fully refunded order cannot accept additional payments.");
         }
 
