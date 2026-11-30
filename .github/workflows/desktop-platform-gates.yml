@@ -42,14 +42,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          workspaces: apps/desktop/src-tauri -> target
+          distribution: temurin
+          java-version: "21"
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+      - name: Package local API sidecar
+        shell: bash
+        run: |
+          mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true -f services/local-api/pom.xml package
+          node -e "const fs=require('node:fs');fs.mkdirSync('apps/desktop/resources',{recursive:true});fs.copyFileSync('services/local-api/target/restaurant-pos-local-api.jar','apps/desktop/resources/restaurant-pos-local-api.jar')"
       - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
         run: |

@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_DB: restaurant_pos
           POSTGRES_USER: postgres
@@ -43,7 +43,9 @@ jobs:
       - name: Install PostgreSQL client and GnuPG
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-client-16 gnupg
+          sudo apt-get install -y postgresql-client-18 gnupg
+          pg_dump --version
+          gpg --version | head -n 1
       - name: Validate Bash scripts
         run: |
           bash -n scripts/backup/backup-postgres.sh

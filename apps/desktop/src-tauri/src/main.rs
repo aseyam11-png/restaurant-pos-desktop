@@ -275,13 +275,13 @@ fn configure_database(
 }
 
 #[tauri::command]
-async fn api_status(state: State<'_, PosApiState>) -> ApiStatus {
+async fn api_status(state: State<'_, PosApiState>) -> Result<ApiStatus, String> {
     if let Ok(error) = state.startup_error.lock() {
         if let Some(message) = error.as_ref() {
-            return ApiStatus {
+            return Ok(ApiStatus {
                 available: false,
                 message: message.clone(),
-            };
+            });
         }
     }
 
@@ -291,7 +291,7 @@ async fn api_status(state: State<'_, PosApiState>) -> ApiStatus {
         .send()
         .await;
 
-    match health {
+    let status = match health {
         Ok(response) if response.status().is_success() => {
             let authenticated = state.client
                 .get(format!("{API_BASE_URL}/api/v1/auth/setup-status"))
@@ -323,7 +323,9 @@ async fn api_status(state: State<'_, PosApiState>) -> ApiStatus {
             available: false,
             message: "Local API is starting or the local database is unavailable".to_string(),
         },
-    }
+    };
+
+    Ok(status)
 }
 
 #[tauri::command]
