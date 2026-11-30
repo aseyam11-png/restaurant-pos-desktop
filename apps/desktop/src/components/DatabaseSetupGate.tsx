@@ -15,8 +15,10 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
   const [host, setHost] = useState(current?.host || "127.0.0.1");
   const [port, setPort] = useState(String(current?.port || 5432));
   const [database, setDatabase] = useState(current?.database || "restaurant_pos");
-  const [username, setUsername] = useState(current?.username || "restaurant_pos");
-  const [password, setPassword] = useState("");
+  const [runtimeUsername, setRuntimeUsername] = useState(current?.runtimeUsername || "restaurant_pos_runtime");
+  const [migratorUsername, setMigratorUsername] = useState(current?.migratorUsername || "restaurant_pos_migrator");
+  const [runtimePassword, setRuntimePassword] = useState("");
+  const [migratorPassword, setMigratorPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -25,7 +27,8 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
     setHost(current.host || "127.0.0.1");
     setPort(String(current.port || 5432));
     setDatabase(current.database || "restaurant_pos");
-    setUsername(current.username || "restaurant_pos");
+    setRuntimeUsername(current.runtimeUsername || "restaurant_pos_runtime");
+    setMigratorUsername(current.migratorUsername || "restaurant_pos_migrator");
   }, [current]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -41,12 +44,21 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
       return;
     }
     if (!/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(database.trim())
-      || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(username.trim())) {
-      setError("اسم قاعدة البيانات والمستخدم يجب أن يكونا معرفين صالحين.");
+      || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(runtimeUsername.trim())
+      || !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(migratorUsername.trim())) {
+      setError("أسماء قاعدة البيانات والأدوار يجب أن تكون معرفات PostgreSQL صالحة.");
       return;
     }
-    if (!password || password.length > 256) {
-      setError("أدخل كلمة مرور مستخدم PostgreSQL.");
+    if (runtimeUsername.trim() === migratorUsername.trim()) {
+      setError("يجب استخدام حسابين منفصلين للتشغيل وترحيل قاعدة البيانات.");
+      return;
+    }
+    if (!runtimePassword || runtimePassword.length > 256 || !migratorPassword || migratorPassword.length > 256) {
+      setError("أدخل كلمة مرور مستقلة لكل من حساب التشغيل وحساب الترحيل.");
+      return;
+    }
+    if (runtimePassword === migratorPassword) {
+      setError("استخدم كلمتي مرور مختلفتين للحسابين.");
       return;
     }
 
@@ -56,10 +68,13 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
         host: host.trim(),
         port: numericPort,
         database: database.trim(),
-        username: username.trim(),
-        password,
+        runtimeUsername: runtimeUsername.trim(),
+        runtimePassword,
+        migratorUsername: migratorUsername.trim(),
+        migratorPassword,
       });
-      setPassword("");
+      setRuntimePassword("");
+      setMigratorPassword("");
       onConfigured(saved);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -77,14 +92,14 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
       <span className="workspace-kicker">FIRST-RUN DATABASE SETUP</span>
       <h1>{current?.configured ? "تعذر الاتصال بقاعدة البيانات" : "إعداد قاعدة بيانات المطعم"}</h1>
       <p className="auth-description">
-        يعتمد البرنامج على PostgreSQL محلي لحفظ المبيعات والمخزون والحسابات. يجب تثبيت PostgreSQL وتشغيله وإنشاء قاعدة البيانات والمستخدم قبل المتابعة.
+        يعتمد البرنامج على PostgreSQL محلي لحفظ المبيعات والمخزون والحسابات. يجب تثبيت PostgreSQL وتشغيله، ثم إنشاء حسابين منفصلين قبل المتابعة.
       </p>
       <div className="database-prerequisite">
         <strong>المتطلبات قبل الحفظ</strong>
         <ol>
           <li>تثبيت PostgreSQL على هذا الكمبيوتر وتشغيل الخدمة.</li>
-          <li>إنشاء قاعدة بيانات ومستخدم تطبيق بصلاحياته المحددة باستخدام دليل التثبيت.</li>
-          <li>إدخال بيانات اتصال المستخدم أدناه. سيحفظ التطبيق كلمة المرور في خزنة نظام التشغيل.</li>
+          <li>تشغيل سكربت الإعداد من الدليل لإنشاء حساب ترحيل يملك مخطط قاعدة البيانات، وحساب تشغيل بصلاحيات القراءة والكتابة فقط.</li>
+          <li>إدخال بيانات الحسابين أدناه. لا يُستخدم حساب الترحيل في استعلامات البيع اليومية.</li>
         </ol>
         <a href="https://github.com/aseyam11-png/restaurant-pos-desktop/blob/phase-0/engineering-baseline/docs/operations/local-database-setup.md" target="_blank" rel="noreferrer">فتح دليل إعداد PostgreSQL</a>
       </div>
@@ -102,17 +117,27 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
         <label>اسم قاعدة البيانات
           <input value={database} onChange={(event) => setDatabase(event.target.value)} required disabled={busy} />
         </label>
-        <label>مستخدم التطبيق
-          <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required disabled={busy} />
-        </label>
-        <label>كلمة مرور قاعدة البيانات
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required disabled={busy} />
-        </label>
+        <div className="form-row">
+          <label>حساب التشغيل (DML فقط)
+            <input value={runtimeUsername} onChange={(event) => setRuntimeUsername(event.target.value)} autoComplete="username" required disabled={busy} />
+          </label>
+          <label>كلمة مرور التشغيل
+            <input type="password" value={runtimePassword} onChange={(event) => setRuntimePassword(event.target.value)} autoComplete="new-password" required disabled={busy} />
+          </label>
+        </div>
+        <div className="form-row">
+          <label>حساب الترحيل (DDL / Flyway)
+            <input value={migratorUsername} onChange={(event) => setMigratorUsername(event.target.value)} autoComplete="off" required disabled={busy} />
+          </label>
+          <label>كلمة مرور الترحيل
+            <input type="password" value={migratorPassword} onChange={(event) => setMigratorPassword(event.target.value)} autoComplete="new-password" required disabled={busy} />
+          </label>
+        </div>
         <button className="primary-action auth-submit" type="submit" disabled={busy}>
           {busy ? "جارٍ حفظ الاتصال وتشغيل الخدمة…" : "حفظ الاتصال وبدء النظام"}
         </button>
       </form>
-      <footer>Database password is stored in Windows Credential Manager or macOS Keychain; it is not written to the application configuration file.</footer>
+      <footer>Both passwords are stored in Windows Credential Manager or macOS Keychain under separate entries; only role names are saved in the application configuration file.</footer>
     </section>
   </main>;
 }
