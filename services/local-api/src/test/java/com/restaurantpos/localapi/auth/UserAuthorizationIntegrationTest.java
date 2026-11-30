@@ -191,6 +191,46 @@ class UserAuthorizationIntegrationTest {
         assertEquals("Trusted Owner", confirmedBy);
         assertEquals("Trusted Owner", paymentAuditActor);
         assertNotEquals("Forged Owner", confirmedBy);
+
+        // Cashiers retain the ability to create orders and add later payments.
+        String laterCustomer = "Later Payment Customer " + UUID.randomUUID();
+        var unpaidOrderRequest = new OrderDtos.CreateOrderRequest(
+            laterCustomer,
+            OrderDtos.OrderType.DELIVERY,
+            java.util.List.of(new OrderDtos.OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            "ILS",
+            java.util.List.of()
+        );
+        mvc.perform(post("/api/v1/orders")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(unpaidOrderRequest)))
+            .andExpect(status().isCreated());
+
+        UUID unpaidOrderId = jdbc.queryForObject(
+            "SELECT id FROM orders WHERE customer_name = ?",
+            UUID.class,
+            laterCustomer
+        );
+        mvc.perform(post("/api/v1/orders/" + unpaidOrderId + "/payments")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(new OrderDtos.PaymentRequest(
+                OrderDtos.PaymentMethod.CASH, new BigDecimal("7.00"), null
+            ))))
+            .andExpect(status().isOk());
+
+        assertEquals("PAID", jdbc.queryForObject(
+            "SELECT payment_status FROM orders WHERE id = ?",
+            String.class,
+            unpaidOrderId
+        ));
     }
     @Test
     void temporaryPasswordMustBeChangedBeforeProtectedEndpointsAreAvailable() throws Exception {
