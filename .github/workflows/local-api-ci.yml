@@ -56,3 +56,43 @@ jobs:
           cache: maven
       - name: Verify migrations, tests and package
         run: mvn --batch-mode --no-transfer-progress -f services/local-api/pom.xml verify
+      - name: Verify the bundled Java runtime launches the API against PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_path="$RUNNER_TEMP/pos-jre"
+          rm -rf "$runtime_path"
+          "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output "$runtime_path"
+          "$runtime_path/bin/java" -version
+
+          log_file="$RUNNER_TEMP/pos-local-api.log"
+          "$runtime_path/bin/java" -jar services/local-api/target/restaurant-pos-local-api.jar >"$log_file" 2>&1 &
+          api_pid=$!
+          cleanup() {
+            kill "$api_pid" 2>/dev/null || true
+            wait "$api_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:17890/actuator/health >/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              cat "$log_file"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            cat "$log_file"
+            echo "The API did not become healthy using the bundled Java runtime." >&2
+            exit 1
+          fi
+
+          setup_status="$(curl --silent --show-error --fail \
+            -H "X-POS-Local-Token: $POS_LOCAL_TOKEN" \
+            http://127.0.0.1:17890/api/v1/auth/setup-status)"
+          echo "$setup_status" | grep -q '"initialized"'
