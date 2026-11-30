@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import * as XLSX from "xlsx";
+import { exportReportWorkbook } from "../lib/reportWorkbook.mjs";
 import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseReportRow, type SalesSummary, type Supplier } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
@@ -80,87 +80,16 @@ export function ReportsPage({ enabled, currency }: Props) {
   const exportExcel = () => {
     if (!summary) return;
     try {
-      const workbook = XLSX.utils.book_new();
-      const appendSheet = (name: string, rows: (string | number | null)[][], widths: number[]) => {
-        const sheet = XLSX.utils.aoa_to_sheet(rows);
-        sheet["!cols"] = widths.map((wch) => ({ wch }));
-        XLSX.utils.book_append_sheet(workbook, sheet, name);
-      };
-
-      appendSheet("ملخص", [
-        ["تقرير Restaurant POS"],
-        ["من", summary.from],
-        ["إلى", summary.to],
-        ["المنطقة الزمنية", summary.reportingTimeZone],
-        [],
-        ["المؤشر", "القيمة", "الوحدة"],
-        ["عدد الطلبات غير الملغاة", summary.orders, "طلب"],
-        ["الطلبات الملغاة", summary.cancelledOrders, "طلب"],
-        ["قيمة الطلبات غير الملغاة", summary.orderValue, currency],
-        ["التحصيلات المؤكدة", summary.confirmedCollections, currency],
-        ["دفعات بانتظار التأكيد", summary.pendingConfirmations, currency],
-        ["المبالغ المستردة", summary.refundedAmount, currency],
-        ["إجمالي المصروفات المدرجة", expenses.reduce((sum, row) => sum + row.amount, 0), currency],
-        ["عدد المشتريات المدرجة", purchases.length, "عملية"],
-        ["عدد المصروفات المدرجة", expenses.length, "عملية"],
-        ["عدد الورديات المدرجة", shifts.length, "وردية"],
-      ], [34, 24, 16]);
-
-      appendSheet("المدفوعات", [
-        ["طريقة الدفع", "عدد الدفعات", "مؤكد", "بانتظار التأكيد", "مسترد", "العملة"],
-        ...paymentMethods.map((row) => [
-          row.method, row.paymentCount, row.confirmedAmount, row.pendingAmount, row.refundedAmount, currency,
-        ]),
-      ], [22, 18, 18, 22, 18, 12]);
-
-      appendSheet("المنتجات", [
-        ["رقم المنتج", "اسم المنتج", "الكمية المباعة", "قيمة السطور", "معرّف المنتج"],
-        ...products.map((row) => [
-          row.productNumber, row.productName, row.quantitySold, row.grossValue, row.productId,
-        ]),
-      ], [16, 36, 18, 18, 38]);
-
-      const supplierNames = new Map(suppliers.map((supplier) => [supplier.id, supplier.name]));
-      appendSheet("المشتريات", [
-        ["رقم الشراء", "المورد", "الحالة", "حالة الدفع", "الإجمالي", "المدفوع", "المتبقي", "العملة", "تاريخ الشراء", "المسجل بواسطة"],
-        ...purchases.map((row) => [
-          row.purchaseNumber,
-          row.supplierId ? supplierNames.get(row.supplierId) || "غير معروف" : "بدون مورد",
-          row.status,
-          row.paymentStatus,
-          row.total,
-          row.paidAmount,
-          row.dueAmount,
-          row.currency,
-          row.purchasedAt,
-          row.createdBy,
-        ]),
-      ], [16, 28, 14, 18, 16, 16, 16, 12, 24, 22]);
-
-      appendSheet("المصروفات", [
-        ["التصنيف", "الوصف", "التاريخ", "طريقة الدفع", "المبلغ", "العملة", "المسجل بواسطة"],
-        ...expenses.map((row) => [
-          row.category, row.description, row.incurredAt, row.paymentMethod, row.amount, row.currency, row.createdBy,
-        ]),
-      ], [22, 40, 24, 18, 16, 12, 22]);
-
-      appendSheet("الورديات", [
-        ["رقم الوردية", "الحالة", "العملة", "وقت الفتح", "وقت الإغلاق", "الرصيد الافتتاحي", "المتوقع", "المعدود", "الفرق"],
-        ...shifts.map((row) => [
-          row.shiftNumber,
-          row.status,
-          row.currency,
-          row.openedAt,
-          row.closedAt || "",
-          row.openingCash,
-          row.expectedCash,
-          row.countedCash,
-          row.variance,
-        ]),
-      ], [16, 14, 12, 24, 24, 20, 18, 18, 16]);
-
-      const fileName = "restaurant-pos-report_" + summary.from + "_to_" + summary.to + ".xlsx";
-      XLSX.writeFile(workbook, fileName, { bookType: "xlsx", compression: true });
+      exportReportWorkbook({
+        summary,
+        currency,
+        paymentMethods,
+        products,
+        purchases,
+        suppliers,
+        expenses,
+        shifts,
+      });
       setNotice("تم إنشاء ملف Excel من بيانات التقرير المحمّلة.");
     } catch (error) {
       setNotice("تعذر إنشاء ملف Excel: " + (error instanceof Error ? error.message : String(error)));
