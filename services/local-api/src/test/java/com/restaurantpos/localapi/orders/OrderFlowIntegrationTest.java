@@ -81,6 +81,7 @@ class OrderFlowIntegrationTest {
 
     @Test
     void preparationTransitionsAreOrderedAndAudited() {
+        cashShifts.open(new OpenShiftRequest(BigDecimal.ZERO, "Owner"));
         var category = catalog.createCategory(new CreateCategoryRequest("Flow-" + UUID.randomUUID(), 0));
         var product = catalog.createProduct(new CreateProductRequest(
             category.id(), "Flow product", "piece", PricingMode.FIXED,
@@ -89,7 +90,8 @@ class OrderFlowIntegrationTest {
         OrderView order = orders.createOrder("flow-" + UUID.randomUUID(), new CreateOrderRequest(
             "Flow customer", OrderType.DINE_IN,
             List.of(new OrderLineRequest(product.id(), new BigDecimal("2"), null)),
-            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS",
+            List.of(new PaymentRequest(PaymentMethod.CASH, new BigDecimal("7.00"), null))
         ));
 
         assertEquals(PreparationStatus.IN_PREPARATION,
@@ -107,6 +109,28 @@ class OrderFlowIntegrationTest {
             "SELECT COUNT(*) FROM audit_events WHERE aggregate_id = ?", Long.class, order.id()
         );
         assertEquals(4L, events);
+    }
+
+    @Test
+    void unpaidOrderCannotBeMarkedAsDelivered() {
+        var category = catalog.createCategory(new CreateCategoryRequest("UnpaidDelivery-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Unpaid delivery product", "piece", PricingMode.FIXED,
+            new BigDecimal("6.00"), false
+        ));
+        OrderView order = orders.createOrder("unpaid-delivery-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Unpaid customer", OrderType.DELIVERY,
+            List.of(new OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+        ));
+
+        orders.changePreparationStatus(order.id(), PreparationStatus.IN_PREPARATION);
+        orders.changePreparationStatus(order.id(), PreparationStatus.READY);
+        PosException exception = assertThrows(PosException.class,
+            () -> orders.changePreparationStatus(order.id(), PreparationStatus.DELIVERED));
+        assertEquals("PAYMENT_NOT_SETTLED", exception.code());
+        assertEquals(PreparationStatus.READY, orders.getOrder(order.id()).preparationStatus());
+        assertEquals(PaymentStatus.UNPAID, orders.getOrder(order.id()).paymentStatus());
     }
 
     @Test
