@@ -38,6 +38,9 @@ if (-not (Get-Command psql -ErrorAction SilentlyContinue)) {
 }
 
 $adminUser = Read-Host "PostgreSQL administrator username (usually postgres)"
+if ([string]::IsNullOrWhiteSpace($adminUser) -or $adminUser -eq $RuntimeUser -or $adminUser -eq $MigratorUser -or $adminUser -eq $LegacyUser) {
+    throw "Administrator username must be provided and must differ from the application roles."
+}
 $adminPassword = Read-SecretText "PostgreSQL administrator password"
 $runtimePassword = Read-SecretText "New runtime database password (DML only)"
 $migratorPassword = Read-SecretText "New migrator database password (Flyway DDL)"
@@ -99,8 +102,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "$RuntimeUser";
 ALTER DEFAULT PRIVILEGES FOR ROLE "$MigratorUser" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO "$RuntimeUser";
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "$RuntimeUser";
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
 "@
     $databaseSetupSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
     if ($LASTEXITCODE -ne 0) { throw "Could not apply runtime DML grants." }
@@ -113,6 +114,13 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
         & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d postgres -c $disableLegacySql
         if ($LASTEXITCODE -ne 0) { throw "Could not disable the legacy database login." }
     }
+
+    $existingGrantsSql = @"
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "$RuntimeUser";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "$RuntimeUser";
+"@
+    $existingGrantsSql | & psql -X -v ON_ERROR_STOP=1 -h $HostName -p $Port -U $adminUser -d $Database
+    if ($LASTEXITCODE -ne 0) { throw "Could not grant runtime access to existing tables and sequences." }
 
     Write-Host "Separate non-superuser PostgreSQL roles are ready."
     Write-Host "Database: $Database"
