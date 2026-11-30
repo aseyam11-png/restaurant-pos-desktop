@@ -93,7 +93,7 @@ export interface PrintJobView {
   orderId: string;
   orderNumber: number;
   documentType: string;
-  status: "QUEUED" | "DISPATCHED" | "FAILED" | string;
+  status: "QUEUED" | "DISPATCHED" | "FAILED" | "CANCELLED";
   reprint: boolean;
   attempts: number;
   createdAt: string;
