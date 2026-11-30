@@ -132,8 +132,30 @@ class MultiCashierConcurrencyIntegrationTest {
             pool.shutdownNow();
             pool.awaitTermination(5, TimeUnit.SECONDS);
             // This test is intentionally not transactional because worker threads
-            // use independent transactions. Remove its fixture users explicitly so
-            // later first-run bootstrap tests always start from an empty auth table.
+            // use independent transactions. Remove every fixture it committed so later
+            // store-settings tests begin with no financial transactions.
+            List<UUID> fixtureOrderIds = jdbc.query(
+                """
+                SELECT id FROM orders
+                WHERE customer_name LIKE ? OR customer_name = ?
+                """,
+                (rs, rowNum) -> rs.getObject("id", UUID.class),
+                "Cashier customer " + suffix + "-%",
+                "Retry customer " + suffix
+            );
+            for (UUID orderId : fixtureOrderIds) {
+                jdbc.update("DELETE FROM print_jobs WHERE order_id = ?", orderId);
+                jdbc.update("DELETE FROM order_lines WHERE order_id = ?", orderId);
+                jdbc.update("DELETE FROM payment_refunds WHERE order_id = ?", orderId);
+                jdbc.update("DELETE FROM payments WHERE order_id = ?", orderId);
+                jdbc.update("DELETE FROM order_idempotency WHERE order_id = ?", orderId);
+                jdbc.update("DELETE FROM audit_events WHERE aggregate_id = ?", orderId);
+                jdbc.update("DELETE FROM outbox_events WHERE aggregate_id = ?", orderId);
+                jdbc.update("DELETE FROM orders WHERE id = ?", orderId);
+            }
+            jdbc.update("DELETE FROM products WHERE name = ?", "Concurrency item " + suffix);
+            jdbc.update("DELETE FROM categories WHERE name = ?", "Concurrency " + suffix);
+
             for (UUID userId : userIds) {
                 jdbc.update("DELETE FROM user_sessions WHERE user_id = ?", userId);
                 jdbc.update("DELETE FROM local_users WHERE id = ?", userId);
