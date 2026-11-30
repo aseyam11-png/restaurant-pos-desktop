@@ -41,6 +41,8 @@ public class ReportsController {
         @RequestParam(required = false) LocalDate to
     ) {
         DateRange range = dateRange(from, to);
+        LocalDate start = range.start();
+        LocalDate end = range.end();
         OffsetDateTime startAt = range.startAt();
         OffsetDateTime endAt = range.endAt();
 
