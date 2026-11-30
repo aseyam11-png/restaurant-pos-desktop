@@ -315,6 +315,20 @@ export interface PurchaseView {
   lines: PurchaseLineView[];
 }
 
+export interface PurchaseReportRow {
+  id: string;
+  purchaseNumber: number;
+  supplierId: string | null;
+  status: string;
+  paymentStatus: string;
+  total: number;
+  paidAmount: number;
+  dueAmount: number;
+  currency: string;
+  purchasedAt: string;
+  createdBy: string;
+}
+
 export interface ExpenseView {
   id: string;
   category: string;
@@ -542,14 +556,14 @@ export const posApi = {
     if (to) params.set("to", to);
     return apiRequest<PaymentMethodSummary[]>("GET", `/api/v1/reports/sales/payment-methods?${params.toString()}`);
   },
-  cashShiftHistory: (from?: string, to?: string, limit = 100) => {
+  cashShiftHistory: (from?: string, to?: string, limit = 5000) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
     return apiRequest<CashShiftReportRow[]>("GET", `/api/v1/reports/cash-shifts?${params.toString()}`);
   },
 
-  productSales: (from?: string, to?: string, limit = 20) => {
+  productSales: (from?: string, to?: string, limit = 200) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
@@ -573,12 +587,16 @@ export const posApi = {
   createSupplier: (body: { name: string; phone?: string; email?: string; notes?: string }) =>
     apiRequest<Supplier>("POST", "/api/v1/suppliers", body),
   purchases: (limit = 100) => apiRequest<PurchaseView[]>("GET", `/api/v1/purchases?limit=${limit}`),
+  purchaseReport: (from: string, to: string, limit = 5000) => {
+    const params = new URLSearchParams({ from, to, limit: String(limit) });
+    return apiRequest<PurchaseReportRow[]>("GET", `/api/v1/reports/purchases?${params.toString()}`);
+  },
   createPurchase: (body: unknown, key: string) =>
     apiRequest<PurchaseView>("POST", "/api/v1/purchases", body, key),
   supplierPayment: (purchaseId: string, body: { amount: number; method: PaymentMethod; recordedBy: string }, key: string) =>
     apiRequest<unknown>("POST", `/api/v1/purchases/${encodeURIComponent(purchaseId)}/payments`, body, key),
   expenses: (limit = 100) => apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?limit=${limit}`),
-  expensesByRange: (from?: string, to?: string, limit = 200) => {
+  expensesByRange: (from?: string, to?: string, limit = 5000) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
