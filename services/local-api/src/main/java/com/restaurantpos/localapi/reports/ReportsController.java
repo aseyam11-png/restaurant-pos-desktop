@@ -102,7 +102,7 @@ public class ReportsController {
         @RequestParam(defaultValue = "50") int limit
     ) {
         DateRange range = dateRange(from, to);
-        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int safeLimit = Math.max(1, Math.min(limit, 500));
         return jdbc.query(
             """
             SELECT l.product_id, l.product_no_snapshot, l.product_name_snapshot,
@@ -171,7 +171,7 @@ public class ReportsController {
         DateRange range = dateRange(from, to);
         LocalDate start = range.start();
         LocalDate end = range.end();
-        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int safeLimit = Math.max(1, Math.min(limit, 5000));
         return jdbc.query(
             """
             SELECT id, shift_no, status, currency, opening_cash, expected_cash,
@@ -199,9 +199,52 @@ public class ReportsController {
         );
     }
 
+    @GetMapping("/purchases")
+    public List<PurchaseReportRow> purchases(
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(defaultValue = "5000") int limit
+    ) {
+        DateRange range = dateRange(from, to);
+        int safeLimit = Math.max(1, Math.min(limit, 5000));
+        return jdbc.query(
+            """
+            SELECT id, purchase_no, supplier_id, status, payment_status,
+                   total, paid_amount, due_amount, currency, purchased_at, created_by
+            FROM purchases
+            WHERE purchased_at >= ? AND purchased_at < ?
+            ORDER BY purchased_at DESC, purchase_no DESC
+            LIMIT ?
+            """,
+            (rs, row) -> new PurchaseReportRow(
+                rs.getObject("id", UUID.class),
+                rs.getLong("purchase_no"),
+                rs.getObject("supplier_id", UUID.class),
+                rs.getString("status"),
+                rs.getString("payment_status"),
+                rs.getBigDecimal("total"),
+                rs.getBigDecimal("paid_amount"),
+                rs.getBigDecimal("due_amount"),
+                rs.getString("currency").trim(),
+                rs.getObject("purchased_at", OffsetDateTime.class),
+                rs.getString("created_by")
+            ),
+            range.startAt(),
+            range.endAt(),
+            safeLimit
+        );
+    }
+
     public record PaymentMethodSummary(
         String method, long paymentCount, BigDecimal confirmedAmount,
         BigDecimal pendingAmount, BigDecimal refundedAmount
+    ) {}
+
+    public record PurchaseReportRow(
+        UUID id, long purchaseNumber, UUID supplierId, String status,
+        String paymentStatus, BigDecimal total, BigDecimal paidAmount,
+        BigDecimal dueAmount, String currency, OffsetDateTime purchasedAt,
+        String createdBy
     ) {}
 
     public record CashShiftRow(
