@@ -44,6 +44,7 @@ jobs:
       POS_DB_URL: jdbc:postgresql://127.0.0.1:5432/restaurant_pos
       POS_DB_USERNAME: restaurant_pos_runtime
       POS_DB_PASSWORD: ci-runtime-password
+      POS_RUNTIME_DB_USERNAME: restaurant_pos_runtime
       POS_FLYWAY_USER: restaurant_pos_migrator
       POS_FLYWAY_PASSWORD: ci-migrator-password
       POS_LOCAL_TOKEN: ci-only-local-token-value-not-for-production
@@ -55,6 +56,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate POS PostgreSQL bootstrap shell syntax
         run: bash -n scripts/database/bootstrap-postgres.sh
+      - name: Validate POS PostgreSQL PowerShell bootstrap syntax
+        shell: pwsh
+        run: |
+          $null = [scriptblock]::Create((Get-Content -Raw "scripts/database/bootstrap-postgres.ps1"))
       - name: Exercise PostgreSQL role bootstrap and legacy ownership migration
         shell: bash
         run: |
@@ -83,9 +88,31 @@ jobs:
 
           export PGPASSWORD=ci-postgres-admin-password
           test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_legacy_test -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_owned_fixture'")" = "restaurant_pos_migrator"
-          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "f"
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "t"
           unset PGPASSWORD
 
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
+          CREATE ROLE restaurant_pos_retire_fixture WITH LOGIN PASSWORD 'ci-retire-password';
+          CREATE DATABASE pos_bootstrap_retire_test OWNER restaurant_pos_retire_fixture;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_retire_test <<'SQL'
+          CREATE TABLE public.legacy_retire_fixture(id integer PRIMARY KEY);
+          ALTER TABLE public.legacy_retire_fixture OWNER TO restaurant_pos_retire_fixture;
+          SQL
+          unset PGPASSWORD
+          printf '%s\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | POS_DB_NAME=pos_bootstrap_retire_test \
+              POS_LEGACY_DB_USER=restaurant_pos_retire_fixture \
+              POS_DISABLE_LEGACY_ROLE=YES_I_CONFIRMED_NO_OTHER_DEPENDENCIES \
+              bash scripts/database/bootstrap-postgres.sh
+          export PGPASSWORD=ci-postgres-admin-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos_retire_fixture'")" = "f"
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_retire_test -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_retire_fixture'")" = "restaurant_pos_migrator"
+          unset PGPASSWORD
           # The exact installer bootstrap creates the integration database and is
           # executed twice to verify repeatability before Maven tests use it.
           for attempt in 1 2; do
@@ -114,6 +141,13 @@ jobs:
         run: |
           set -euo pipefail
           PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "SELECT COUNT(*) FROM flyway_schema_history"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_schema_privilege(current_user, 'public', 'CREATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_database_privilege(current_user, current_database(), 'CREATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.orders', 'INSERT')")" = "t"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'INSERT')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'UPDATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = (SELECT oid FROM pg_roles WHERE rolname = current_user))")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = current_user")" = "f"
           PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d pos_bootstrap_legacy_test -c "INSERT INTO legacy_owned_fixture(id, value) VALUES (2, 'runtime-dml-ok')"
           if PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "CREATE TABLE runtime_role_must_not_create(id integer)"; then
             echo "Runtime role unexpectedly has DDL privileges." >&2
