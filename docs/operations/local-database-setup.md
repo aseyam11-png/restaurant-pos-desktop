@@ -48,7 +48,7 @@ The Spring Boot local API then starts and runs Flyway migrations. The first run 
 - **Migration failure:** preserve the database and local API log before attempting repair. Do not delete `flyway_schema_history` or drop tables as a troubleshooting shortcut.
 - **Local API logs:** use the app log directory for the current OS account. The file is named `local-api.log`.
 
-## 5. Current limitations
+## 5. Backup and restore\n\nUse the verified logical backup and restore scripts in [the backup/restore runbook](backup-restore.md). Restore only into a separate empty target database; the restore helper refuses to overwrite existing user tables. The CI restore drill uses synthetic data. These backups are not encrypted by the scripts, so encrypt archives before removable or off-site storage.\n\n## 6. Current limitations
 
 - PostgreSQL is a separate prerequisite; it is not installed automatically by the POS installer yet.
 - The current desktop setup only connects to a PostgreSQL server on the same device. Multi-terminal LAN hosting, TLS configuration, database role separation for migrator/runtime, automated database backup/restore, and signed/notarized production installers remain release gates.
