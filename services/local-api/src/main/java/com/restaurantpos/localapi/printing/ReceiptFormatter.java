@@ -27,9 +27,10 @@ public final class ReceiptFormatter {
         lines.add("النوع: " + orderTypeArabic(document.orderType()));
         lines.add("--------------------------------");
         for (CustomerOrderLine item : document.lines()) {
+            // Customer copy intentionally shows the item name and line amount only.
+            // Quantity/unit-price details are kept for the internal kitchen ticket.
             lines.add(item.productName());
-            lines.add(item.quantity().stripTrailingZeros().toPlainString() + " " + item.unit()
-                + " × " + amount(item.unitPrice()) + " = " + amount(item.lineTotal()));
+            lines.add(amount(item.lineTotal()));
         }
         lines.add("--------------------------------");
         lines.add("المجموع: " + amount(document.subtotal()));
@@ -43,6 +44,23 @@ public final class ReceiptFormatter {
         if (settings.receiptFooter() != null && !settings.receiptFooter().isBlank()) {
             lines.add(settings.receiptFooter());
         }
+        return List.copyOf(lines);
+    }
+
+    public static List<String> kitchenTicket(CustomerOrderDocument document) {
+        List<String> lines = new ArrayList<>();
+        lines.add("تذكرة المطبخ");
+        lines.add("رقم الطلب: #" + document.orderNumber());
+        lines.add("التاريخ: " + document.createdAt().format(DATE_FORMAT));
+        lines.add("العميل: " + document.customerName());
+        lines.add("النوع: " + orderTypeArabic(document.orderType()));
+        lines.add("--------------------------------");
+        for (CustomerOrderLine item : document.lines()) {
+            lines.add(item.productName());
+            lines.add(item.quantity().stripTrailingZeros().toPlainString() + " " + item.unit());
+        }
+        lines.add("--------------------------------");
+        lines.add("إجمالي الأصناف: " + document.lines().size());
         return List.copyOf(lines);
     }
 
