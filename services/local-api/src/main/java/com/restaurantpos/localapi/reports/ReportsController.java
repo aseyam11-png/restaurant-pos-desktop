@@ -142,6 +142,53 @@ public class ReportsController {
             range.startAt(), range.endAt(), snapshotAt
         );
 
+        RefundTotals refunds = jdbc.query(
+            """
+            SELECT COALESCE(SUM(
+                pr.amount * CASE
+                    WHEN o.total > 0 THEN (o.subtotal - o.discount_amount) / o.total
+                    ELSE 0
+                END
+            ), 0) AS refunded_sales_before_tax
+            FROM payment_refunds pr
+            JOIN orders o ON o.id = pr.order_id
+            WHERE o.created_at >= ? AND o.created_at < ?
+              AND o.created_at <= ? AND pr.created_at <= ?
+              AND o.preparation_status <> 'CANCELLED'
+            """,
+            rs -> rs.next()
+                ? new RefundTotals(rs.getBigDecimal("refunded_sales_before_tax"))
+                : new RefundTotals(BigDecimal.ZERO),
+            range.startAt(), range.endAt(), snapshotAt, snapshotAt
+        );
+
+        InventoryLossTotals inventoryLoss = jdbc.query(
+            """
+            SELECT
+              COUNT(*) FILTER (WHERE cost_value IS NULL) AS uncosted_losses,
+              COALESCE(SUM(cost_value), 0) AS inventory_loss_value
+            FROM inventory_movements
+            WHERE created_at >= ? AND created_at < ? AND created_at <= ?
+              AND movement_type IN ('WASTE', 'CONSUMPTION', 'ADJUSTMENT')
+              AND quantity_delta < 0
+            """,
+            rs -> rs.next() ? new InventoryLossTotals(
+                rs.getLong("uncosted_losses"),
+                rs.getBigDecimal("inventory_loss_value")
+            ) : new InventoryLossTotals(0, BigDecimal.ZERO),
+            range.startAt(), range.endAt(), snapshotAt
+        );
+
+        BigDecimal recordedExpenses = jdbc.query(
+            """
+            SELECT COALESCE(SUM(amount), 0)
+            FROM expenses
+            WHERE incurred_at >= ? AND incurred_at < ? AND created_at <= ?
+            """,
+            rs -> rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO,
+            range.startAt(), range.endAt(), snapshotAt
+        );
+
         InventoryTotals inventory = jdbc.query(
             """
             SELECT
@@ -158,6 +205,7 @@ public class ReportsController {
         );
 
         boolean salesCostComplete = totals.uncostedLines() == 0;
+        boolean inventoryLossCostComplete = inventoryLoss.uncostedLosses() == 0;
         BigDecimal grossProfit = salesCostComplete
             ? totals.salesAfterDiscount().subtract(totals.cogsAmount()).setScale(2, RoundingMode.HALF_UP)
             : null;
@@ -165,6 +213,20 @@ public class ReportsController {
             ? null
             : grossProfit.multiply(new BigDecimal("100"))
                 .divide(totals.salesAfterDiscount(), 2, RoundingMode.HALF_UP);
+        BigDecimal netSalesAfterRefunds = totals.salesAfterDiscount()
+            .subtract(refunds.refundedSalesBeforeTax()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal grossProfitAfterRefunds = salesCostComplete
+            ? netSalesAfterRefunds.subtract(totals.cogsAmount()).setScale(2, RoundingMode.HALF_UP)
+            : null;
+        BigDecimal inventoryLossValue = inventoryLossCostComplete
+            ? inventoryLoss.inventoryLossValue().setScale(2, RoundingMode.HALF_UP)
+            : null;
+        BigDecimal resultAfterInventoryLosses = salesCostComplete && inventoryLossCostComplete
+            ? grossProfitAfterRefunds.subtract(inventoryLossValue).setScale(2, RoundingMode.HALF_UP)
+            : null;
+        BigDecimal operatingResultBeforeTax = resultAfterInventoryLosses == null
+            ? null
+            : resultAfterInventoryLosses.subtract(recordedExpenses).setScale(2, RoundingMode.HALF_UP);
 
         return new ProfitSummary(
             range.start(), range.end(), snapshotAt,
@@ -172,6 +234,15 @@ public class ReportsController {
             totals.salesAfterDiscount().setScale(2, RoundingMode.HALF_UP),
             salesCostComplete ? totals.cogsAmount().setScale(2, RoundingMode.HALF_UP) : null,
             grossProfit, margin,
+            refunds.refundedSalesBeforeTax().setScale(2, RoundingMode.HALF_UP),
+            netSalesAfterRefunds,
+            grossProfitAfterRefunds,
+            inventoryLossCostComplete,
+            inventoryLoss.uncostedLosses(),
+            inventoryLossValue,
+            resultAfterInventoryLosses,
+            recordedExpenses.setScale(2, RoundingMode.HALF_UP),
+            operatingResultBeforeTax,
             inventory.unvaluedStockItems() == 0,
             inventory.unvaluedStockItems(),
             inventory.unvaluedStockItems() == 0
@@ -353,12 +424,23 @@ public class ReportsController {
         BigDecimal costOfGoodsSold,
         BigDecimal grossProfitBeforeRefunds,
         BigDecimal grossMarginPercent,
+        BigDecimal refundedSalesBeforeTax,
+        BigDecimal netSalesAfterRefundsBeforeTax,
+        BigDecimal grossProfitAfterRefundsBeforeTax,
+        boolean inventoryLossCostComplete,
+        long uncostedInventoryLosses,
+        BigDecimal inventoryLossValue,
+        BigDecimal profitAfterInventoryLossesBeforeTax,
+        BigDecimal recordedOperatingExpenses,
+        BigDecimal operatingResultBeforeTax,
         boolean inventoryValuationComplete,
         long unvaluedStockItems,
         BigDecimal inventoryValue
     ) {}
 
     private record ProfitTotals(long soldLines, long uncostedLines, BigDecimal salesAfterDiscount, BigDecimal cogsAmount) {}
+    private record RefundTotals(BigDecimal refundedSalesBeforeTax) {}
+    private record InventoryLossTotals(long uncostedLosses, BigDecimal inventoryLossValue) {}
     private record InventoryTotals(long unvaluedStockItems, BigDecimal inventoryValue) {}
 
     private static int safeOffset(int requested) {

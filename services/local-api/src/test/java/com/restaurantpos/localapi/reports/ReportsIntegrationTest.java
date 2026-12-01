@@ -94,7 +94,7 @@ class ReportsIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.salesCostComplete").value(false))
             .andExpect(jsonPath("$.uncostedSalesLines").value(1))
-            .andExpect(jsonPath("$.grossProfitBeforeRefunds").value(nullValue()));
+            .andExpect(jsonPath("$.grossProfitBeforeRefunds").value(nullValue()))
             .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(nullValue()))
             .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(nullValue()))
             .andExpect(jsonPath("$.operatingResultBeforeTax").value(nullValue()));

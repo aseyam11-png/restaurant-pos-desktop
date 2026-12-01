@@ -113,7 +113,7 @@ assert.ok(summaryRows.some((row) => row[0] === "عدد الطلبات غير ا�
 const profitRows = XLSX.utils.sheet_to_json(reopened.Sheets["الربحية"], { header: 1 });
 assert.ok(profitRows.some((row) => row[0] === "الربح الإجمالي قبل الاستردادات" && row[1] === 220));
 assert.ok(profitRows.some((row) => row[0] === "صافي المبيعات بعد الاسترداد وقبل الضريبة" && row[1] === 380));
-assert.ok(profitRows.some((row) => row[0] === "هالك واستهلاك وتسويات مخزون" && row[1] === 10));
+assert.ok(profitRows.some((row) => row[0] === "تكلفة الهالك والاستهلاك والتسويات السالبة" && row[1] === 10));
 assert.ok(profitRows.some((row) => row[0] === "النتيجة التشغيلية قبل الضريبة" && row[1] === 160));
 assert.ok(profitRows.some((row) => row[0] === "قيمة المخزون" && row[1] === "غير مكتملة"));
 
