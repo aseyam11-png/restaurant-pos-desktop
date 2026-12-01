@@ -7,12 +7,16 @@ on:
       - "apps/desktop/**"
       - "services/local-api/**"
       - "scripts/desktop/**"
+      - "scripts/licensing/**"
+      - "docs/release/licensing-and-signing.md"
       - ".github/workflows/desktop-foundation.yml"
   pull_request:
     paths:
       - "apps/desktop/**"
       - "services/local-api/**"
       - "scripts/desktop/**"
+      - "scripts/licensing/**"
+      - "docs/release/licensing-and-signing.md"
       - ".github/workflows/desktop-foundation.yml"
   workflow_dispatch:
 
@@ -43,5 +47,7 @@ jobs:
         run: npm run test:report-export
       - name: Verify Arabic PDF report HTML and text escaping
         run: npm run test:report-pdf
+      - name: Verify offline license key generation and signing
+        run: bash ../../scripts/licensing/verify-issuer.sh
       - name: Build
         run: npm run build

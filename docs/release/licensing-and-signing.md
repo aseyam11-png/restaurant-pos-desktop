@@ -4,6 +4,44 @@
 
 Pull-request and branch CI builds unsigned development artifacts on Windows, macOS, and Linux. A tag matching v* enters the release-signing path: Windows Authenticode + timestamp, macOS Developer ID + notarization/stapling, and a detached GPG signature for the Linux Debian package. A tagged build fails closed when its platform signing secrets are missing.
 
+## Vendor license key generation and issuance
+
+Generate the Ed25519 key pair on a trusted vendor workstation, using a directory outside the repository and a protected/offline location:
+
+```bash
+bash ./scripts/licensing/generate-vendor-keypair.sh /secure/vendor-license-keys
+```
+
+The script asks for a passphrase (at least 16 characters) and creates an AES-256-CBC-encrypted Ed25519 private PEM key plus the public PEM, DER, and one-line Base64 DER value. It refuses to write into a non-empty directory and applies owner-only permissions. Store the passphrase separately from the private-key file, ideally in an offline password manager or hardware-backed secret store. Copy only the Base64 DER value from `license-public-key.base64` into the GitHub repository variable `POS_LICENSE_PUBLIC_KEY`. The private key and passphrase stay with the license issuer and are never uploaded to GitHub or included in a customer build.
+
+A license payload contains the following signed fields:
+
+```json
+{
+  "licenseId": "customer-license-id",
+  "customerName": "Customer legal or trading name",
+  "plan": "AGREED_PLAN",
+  "issuedAt": "2026-12-01T00:00:00Z",
+  "expiresAt": "2027-12-01T00:00:00Z",
+  "features": ["POS", "REPORTS", "BACKUP"]
+}
+```
+
+Issue a customer envelope with:
+
+```bash
+read -r -s -p "Vendor key passphrase: " LICENSE_PRIVATE_KEY_PASSPHRASE
+printf '\n'
+export LICENSE_PRIVATE_KEY_PASSPHRASE
+LICENSE_PRIVATE_KEY=/secure/vendor-license-keys/license-private.pem \
+  bash ./scripts/licensing/sign-license.sh customer-payload.json customer-license.json
+unset LICENSE_PRIVATE_KEY_PASSPHRASE
+```
+
+The issuer validates required fields, timezone-qualified ISO-8601 dates, expiry ordering, and payload size before signing. It decrypts the private key using the passphrase supplied through the protected process environment, verifies its own Ed25519 signature, refuses to overwrite an existing license envelope, and writes the output with owner-only permissions. Never place a passphrase directly in a command-line argument or source file. Deliver only the resulting `customer-license.json` to the customer through an authenticated channel. Back up the private key offline with controlled recovery; loss of that key prevents issuing renewals for the embedded public key. A key rotation requires a new signed application release containing the replacement public key.
+
+The CI issuer test generates a temporary key pair, signs a disposable test payload, verifies the signature, and deletes the temporary key material. It does not exercise or store a production vendor key.
+
 ## Offline license design constraints
 
 The product is a single-client desktop POS, not a marketplace. Production licensing must bind a signed license document to a customer/license identifier and the agreed entitlement (for example, subscription end date and permitted terminal count). The POS must validate a signature with an embedded public key; a private signing key must never be included in the application, repository, CI logs, or customer installation.

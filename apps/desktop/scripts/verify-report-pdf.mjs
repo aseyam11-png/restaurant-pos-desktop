@@ -117,7 +117,7 @@ assert.ok(html.includes("طبق فلافل"));
 assert.ok(html.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;img src=x onerror=alert(1)&gt;"));
 assert.ok(!html.includes("<script>"));
 assert.ok(!html.includes("<img src="));
-assert.ok(!html.includes("onerror=alert(1)"));
+assert.ok(!html.includes("<img src=x onerror=alert(1)>"));
 assert.ok(html.includes("<table>") && html.includes("<td>"));
 assert.ok(!html.includes("data:image/"));
 console.log("Arabic PDF HTML: RTL, report sections, printable layout, and HTML escaping passed.");
