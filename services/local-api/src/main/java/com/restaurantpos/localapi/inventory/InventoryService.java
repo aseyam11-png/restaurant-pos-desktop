@@ -57,7 +57,7 @@ public class InventoryService {
 
   UUID movementReference=UUID.randomUUID();
   if(delta.signum()>0){
-   BigDecimal unitCost=request.unitCost()==null?currentAverageCost(p.id()):normalizeUnitCost(request.unitCost());
+   BigDecimal unitCost=request.unitCost()==null?(request.movementType()==MovementType.ADJUSTMENT?currentAverageCost(p.id()):null):normalizeUnitCost(request.unitCost());
    if(unitCost==null)throw PosException.conflict("INVENTORY_COST_REQUIRED","A positive stock receipt needs a unit cost before inventory can be valued.");
    BigDecimal receiptValue=delta.multiply(unitCost).setScale(4,RoundingMode.HALF_UP);
    valuation.receive(p.id(),delta,receiptValue,request.movementType().name(),"MANUAL",movementReference,
@@ -170,7 +170,7 @@ public class InventoryService {
  private static MovementView movementView(java.sql.ResultSet rs) throws java.sql.SQLException{
   return new MovementView(
    rs.getObject("id",UUID.class),rs.getObject("product_id",UUID.class),rs.getString("product_name"),
-   MovementType.valueOf(rs.getString("movement_type")),rs.getBigDecimal("quantity_delta"),
+   rs.getString("movement_type"),rs.getBigDecimal("quantity_delta"),
    rs.getBigDecimal("unit_cost_snapshot"),rs.getBigDecimal("cost_value"),rs.getString("reason"),
    rs.getString("created_by"),rs.getObject("created_at",OffsetDateTime.class)
   );

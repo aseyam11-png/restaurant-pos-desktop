@@ -33,11 +33,13 @@ Use a local-first modular desktop architecture. The local database is the source
 ## 3. Deployment modes
 **Single computer:** desktop shell, local API, and DB on one machine. UI calls a loopback-only API with authenticated local session and suitable origin/CSRF protections.
 
-**Multiple terminals:** in-store host runs local API and DB; terminals connect over authenticated, encrypted LAN. Define behavior for LAN interruption and host recovery.
+**Multiple terminals (future profile):** the host runs the local API and PostgreSQL; terminals connect only to the host API over authenticated, encrypted LAN. The current release remains loopback-only. LAN exposure is blocked until terminal pairing, unique revocable device credentials, TLS lifecycle, firewall scoping, request idempotency, and host/network recovery tests are implemented. See [ADR-0003](adr/0003-lan-host-security.md).
 
 ## 4. Trust boundaries
 - Never trust tenant, role, price, payment status, or permissions provided only by UI.
 - Local API enforces business rules.
+- Single-computer mode binds the API to 127.0.0.1 and PostgreSQL to host-local access; never expose PostgreSQL directly to cashier terminals.
+- LAN mode must use unique enrolled device identities and TLS, not a shared desktop token, source IP, or CORS as authentication.
 - Sender phone number is excluded from customer receipt/preparation DTOs by construction.
 - Cloud sync validates tenant ownership and idempotency.
 - No signing private key or production secret in repository/installer.

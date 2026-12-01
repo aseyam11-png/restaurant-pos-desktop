@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.nullValue;
 
 @SpringBootTest(properties = "pos.security.local-token=integration-test-token")
 @AutoConfigureMockMvc
@@ -85,7 +86,7 @@ class ReportsIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.salesCostComplete").value(false))
             .andExpect(jsonPath("$.uncostedSalesLines").value(1))
-            .andExpect(jsonPath("$.grossProfitBeforeRefunds").value((Object) null));
+            .andExpect(jsonPath("$.grossProfitBeforeRefunds").value(nullValue()));
 
         String beforeOrder = java.time.OffsetDateTime.now().minusSeconds(5).toString();
         mvc.perform(get("/api/v1/reports/sales/summary")

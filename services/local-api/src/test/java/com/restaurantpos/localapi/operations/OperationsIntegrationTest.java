@@ -84,7 +84,7 @@ class OperationsIntegrationTest {
             product.id(), MovementType.RECEIPT, new BigDecimal("3.500"), "Opening receipt", "Owner", new BigDecimal("2.00")
         ));
         inventory.recordMovement(new RecordMovementRequest(
-            product.id(), MovementType.WASTE, new BigDecimal("-1.000"), "Damaged goods", "Manager"
+            product.id(), MovementType.WASTE, new BigDecimal("-1.000"), "Damaged goods", "Manager", null
         ));
 
         var balance = inventory.listBalances(null, false, 10).stream()
@@ -93,12 +93,18 @@ class OperationsIntegrationTest {
         assertEquals(new BigDecimal("2.500"), balance.quantityOnHand());
 
         assertThrows(PosException.class, () -> inventory.recordMovement(new RecordMovementRequest(
-            product.id(), MovementType.WASTE, new BigDecimal("-3.000"), "Excess waste", "Manager"
+            product.id(), MovementType.WASTE, new BigDecimal("-3.000"), "Excess waste", "Manager", null
         )));
         var unchanged = inventory.listBalances(null, false, 10).stream()
             .filter(row -> row.productId().equals(product.id()))
             .findFirst().orElseThrow();
         assertEquals(new BigDecimal("2.500"), unchanged.quantityOnHand());
+
+        assertThrows(PosException.class, () -> inventory.recordMovement(new RecordMovementRequest(
+            product.id(), MovementType.RECEIPT, new BigDecimal("1.000"),
+            "Uncosted receipt must fail", "Owner", null
+        )));
+
     }
 
     @Test

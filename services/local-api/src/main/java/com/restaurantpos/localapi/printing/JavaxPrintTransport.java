@@ -2,15 +2,18 @@ package com.restaurantpos.localapi.printing;
 
 import java.awt.Color;
 import java.awt.Font;
-import java.awt.Graphics;
+import java.awt.FontMetrics;
 import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.awt.print.PageFormat;
 import java.awt.print.Paper;
 import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
+import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
@@ -23,6 +26,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class JavaxPrintTransport implements LocalPrintTransport {
     private static final double POINTS_PER_MM = 72.0 / 25.4;
+    private static final double LINE_GAP = 2.0;
 
     @Override
     public List<PrinterView> listPrinters() {
@@ -44,16 +48,22 @@ public class JavaxPrintTransport implements LocalPrintTransport {
             .findFirst()
             .orElseThrow(() -> PosException.notFound("The selected operating-system printer is not installed."));
 
+        int fontSize = paperWidthMm == 58 ? 8 : 9;
+        Font plainFont = new Font(Font.SANS_SERIF, Font.PLAIN, fontSize);
+        Font boldFont = new Font(Font.SANS_SERIF, Font.BOLD, fontSize + 1);
+        double width = paperWidthMm * POINTS_PER_MM;
+        double margin = 3.0 * POINTS_PER_MM;
+        double printableWidth = width - (margin * 2);
+        double contentHeight = measureContentHeight(lines, printableWidth, plainFont, boldFont);
+        double height = Math.max(220, contentHeight + (margin * 2) + 20);
+
         PrinterJob job = PrinterJob.getPrinterJob();
         job.setPrintService(selected);
         job.setJobName("Restaurant POS receipt");
         PageFormat page = job.defaultPage();
         Paper paper = new Paper();
-        double width = paperWidthMm * POINTS_PER_MM;
-        double height = Math.max(220, (lines.size() * 18.0) + 48.0);
-        double margin = 3.0 * POINTS_PER_MM;
         paper.setSize(width, height);
-        paper.setImageableArea(margin, margin, width - (margin * 2), height - (margin * 2));
+        paper.setImageableArea(margin, margin, printableWidth, height - (margin * 2));
         page.setPaper(paper);
         page.setOrientation(PageFormat.PORTRAIT);
         job.setPrintable((graphics, format, pageIndex) -> {
@@ -61,18 +71,13 @@ public class JavaxPrintTransport implements LocalPrintTransport {
             Graphics2D canvas = (Graphics2D) graphics.create();
             try {
                 canvas.setColor(Color.BLACK);
-                canvas.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, paperWidthMm == 58 ? 8 : 9));
-                Font bold = new Font(Font.SANS_SERIF, Font.BOLD, paperWidthMm == 58 ? 9 : 10);
                 double x = format.getImageableX();
-                double y = format.getImageableY();
+                double baseline = format.getImageableY() + 12;
                 double maxWidth = format.getImageableWidth();
-                double baseline = y + 12;
                 for (int index = 0; index < lines.size(); index++) {
                     String line = lines.get(index) == null ? "" : lines.get(index);
-                    if (index == 0 || line.startsWith("الإجمالي")) canvas.setFont(bold);
-                    else canvas.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, paperWidthMm == 58 ? 8 : 9));
-                    drawWrapped(canvas, line, x, baseline, maxWidth);
-                    baseline += line.startsWith("--------------------------------") ? 9 : 15;
+                    canvas.setFont(isEmphasizedLine(index, line) ? boldFont : plainFont);
+                    baseline = drawWrapped(canvas, line, x, baseline, maxWidth);
                 }
             } finally {
                 canvas.dispose();
@@ -82,22 +87,93 @@ public class JavaxPrintTransport implements LocalPrintTransport {
         job.print();
     }
 
-    private static void drawWrapped(Graphics2D graphics, String text, double x, double baseline, double maxWidth) {
-        if (text.isEmpty()) return;
+    private static double measureContentHeight(
+        List<String> lines,
+        double maxWidth,
+        Font plainFont,
+        Font boldFont
+    ) {
+        BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            double total = 0;
+            for (int index = 0; index < lines.size(); index++) {
+                String line = lines.get(index) == null ? "" : lines.get(index);
+                graphics.setFont(isEmphasizedLine(index, line) ? boldFont : plainFont);
+                FontMetrics metrics = graphics.getFontMetrics();
+                total += wrapLines(line, maxWidth, metrics).size() * (metrics.getHeight() + LINE_GAP);
+            }
+            return total;
+        } finally {
+            graphics.dispose();
+        }
+    }
+
+    private static boolean isEmphasizedLine(int index, String line) {
+        return index == 0 || line.startsWith("الإجمالي");
+    }
+
+    private static double drawWrapped(
+        Graphics2D graphics,
+        String text,
+        double x,
+        double baseline,
+        double maxWidth
+    ) {
+        FontMetrics metrics = graphics.getFontMetrics();
+        List<String> wrapped = wrapLines(text, maxWidth, metrics);
+        for (String row : wrapped) {
+            if (!row.isEmpty()) graphics.drawString(row, (float) x, (float) baseline);
+            baseline += metrics.getHeight() + LINE_GAP;
+        }
+        return baseline;
+    }
+
+    static List<String> wrapLines(String text, double maxWidth, FontMetrics metrics) {
+        if (text == null || text.isEmpty()) return List.of("");
+        if (maxWidth <= 0) throw new IllegalArgumentException("Printable width must be positive.");
+
+        List<String> output = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         for (String word : text.split("\\s+")) {
+            if (word.isEmpty()) continue;
             String candidate = current.isEmpty() ? word : current + " " + word;
-            if (graphics.getFontMetrics().stringWidth(candidate) <= maxWidth || current.isEmpty()) {
+            if (metrics.stringWidth(candidate) <= maxWidth) {
                 current.setLength(0);
                 current.append(candidate);
-            } else {
-                graphics.drawString(current.toString(), (float) x, (float) baseline);
-                baseline += graphics.getFontMetrics().getHeight();
-                current.setLength(0);
-                current.append(word);
+                continue;
             }
+
+            if (!current.isEmpty()) {
+                output.add(current.toString());
+                current.setLength(0);
+            }
+
+            if (metrics.stringWidth(word) <= maxWidth) {
+                current.append(word);
+                continue;
+            }
+
+            // Long unbroken tokens must not be clipped outside the thermal imageable area.
+            // BreakIterator keeps Unicode grapheme clusters together where possible.
+            BreakIterator iterator = BreakIterator.getCharacterInstance(Locale.ROOT);
+            iterator.setText(word);
+            StringBuilder fragment = new StringBuilder();
+            int start = iterator.first();
+            for (int end = iterator.next(); end != BreakIterator.DONE; start = end, end = iterator.next()) {
+                String cluster = word.substring(start, end);
+                String fragmentCandidate = fragment + cluster;
+                if (!fragment.isEmpty() && metrics.stringWidth(fragmentCandidate) > maxWidth) {
+                    output.add(fragment.toString());
+                    fragment.setLength(0);
+                }
+                fragment.append(cluster);
+            }
+            if (!fragment.isEmpty()) current.append(fragment);
         }
-        if (!current.isEmpty()) graphics.drawString(current.toString(), (float) x, (float) baseline);
+
+        if (!current.isEmpty()) output.add(current.toString());
+        return output.isEmpty() ? List.of("") : List.copyOf(output);
     }
 
     public static void validateWidth(int paperWidthMm) {

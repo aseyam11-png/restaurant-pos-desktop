@@ -32,9 +32,15 @@ if [[ "$RUNTIME_USER" == "$MIGRATOR_USER" || "$RUNTIME_USER" == "$LEGACY_USER" |
 fi
 command -v psql >/dev/null 2>&1 || { echo "psql not found. Install PostgreSQL client tools first." >&2; exit 1; }
 
-read -r -p "PostgreSQL administrator username (usually postgres): " ADMIN_USER
-read -r -s -p "PostgreSQL administrator password: " ADMIN_PASSWORD
-printf '\n'
+ADMIN_USER="${POS_PG_ADMIN_USER:-}"
+if [[ -z "$ADMIN_USER" ]]; then
+  read -r -p "PostgreSQL administrator username (usually postgres): " ADMIN_USER
+fi
+ADMIN_PASSWORD="${POS_PG_ADMIN_PASSWORD:-}"
+if [[ -z "$ADMIN_PASSWORD" ]]; then
+  read -r -s -p "PostgreSQL administrator password: " ADMIN_PASSWORD
+  printf '\n'
+fi
 read -r -s -p "New runtime database password (DML only): " RUNTIME_PASSWORD
 printf '\n'
 read -r -s -p "New migrator database password (Flyway DDL): " MIGRATOR_PASSWORD
@@ -58,7 +64,7 @@ fi
 
 export PGPASSWORD="$ADMIN_PASSWORD"
 cleanup() {
-  unset PGPASSWORD ADMIN_PASSWORD RUNTIME_PASSWORD MIGRATOR_PASSWORD ESCAPED_RUNTIME_PASSWORD ESCAPED_MIGRATOR_PASSWORD
+  unset PGPASSWORD ADMIN_PASSWORD RUNTIME_PASSWORD MIGRATOR_PASSWORD ESCAPED_RUNTIME_PASSWORD ESCAPED_MIGRATOR_PASSWORD POS_PG_ADMIN_PASSWORD POS_PG_ADMIN_USER
 }
 trap cleanup EXIT
 

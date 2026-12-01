@@ -1,18 +1,34 @@
 # Local PostgreSQL setup
 
-**Status:** Required manual prerequisite for the current engineering build. The Windows/macOS application bundle does not include a PostgreSQL server installer or server binaries.
+**Status:** Guided host installation is available through platform scripts. PostgreSQL remains a separate service and is not embedded inside the desktop application bundle. The guided flow installs or detects PostgreSQL 18, starts the local service, and runs the role/database bootstrap; the operator still enters the PostgreSQL administrator password and two new application-role passwords interactively.
 
 ## 1. Install and start PostgreSQL
 
-Install a supported PostgreSQL server on the same computer. Ensure the service is running and listening on `127.0.0.1:5432` (or the selected local port). The desktop setup accepts only loopback addresses in this release; it must not send database credentials to a remote host over an unencrypted connection.
+Run the guided installer from the repository root:
+
+**Windows 11 / PowerShell (Run as Administrator)**
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\database\install-postgres.ps1
+```
+
+**macOS (Homebrew required)**
+```bash
+chmod +x ./scripts/database/install-postgres.sh
+./scripts/database/install-postgres.sh
+```
+
+Windows uses the interactive PostgreSQL 18 installer through WinGet; macOS uses the Homebrew PostgreSQL 18 service. On a machine with PostgreSQL already installed and listening on the configured local port, the scripts detect and reuse the server rather than deleting or reinitializing its data directory. The macOS helper does not change the administrator password on an existing server; it asks for the existing administrator credentials. The scripts verify that the local service is running, then invoke the separate-role bootstrap in the next section.
+
+Keep the default local port `5432` unless you have a port conflict. The desktop setup accepts only loopback addresses in this release; it must not send database credentials to a remote host over an unencrypted connection.
 
 The Windows/macOS desktop package includes the local API JAR and a bundled Java 21 runtime image. Customers do not need to install Java separately. PostgreSQL is still a separate prerequisite and is not bundled or installed by the POS installer.
 
-Install the PostgreSQL command-line tools (`psql`) and ensure they are available in PATH.
+The guided scripts locate `psql` from the PostgreSQL installation or Homebrew prefix. No separate Java installation is required.
 
 ## 2. Create separate runtime and migrator roles
 
-Run the platform helper from the repository root.
+The guided installation scripts call this helper automatically after PostgreSQL becomes ready. To rerun role setup on an existing server, execute the helper directly:
 
 **Windows PowerShell**
 ```powershell
@@ -63,7 +79,7 @@ CI validates an encrypted round-trip with synthetic data. A store-specific backu
 
 ## 6. Current limitations and release blockers
 
-- PostgreSQL is a separate prerequisite; it is not installed or started automatically by the POS installer.
+- PostgreSQL is still a separate host service rather than an embedded database. Guided install scripts exist, but first-run setup inside the POS installer does not yet download/install PostgreSQL automatically; the owner runs the one-time platform script.
 - The desktop setup connects only to a PostgreSQL server on the same device. Multi-terminal LAN hosting and TLS/device enrollment are not implemented.
 - Runtime and Flyway use separate database identities. CI verifies that runtime can write business rows but cannot create schema objects, delete rows, inherit elevated roles, or mutate Flyway history. The bootstrap helper preserves the legacy login unless an operator explicitly requests retirement. A real upgrade rehearsal on a copy of a prior customer database is still required before release.
 - Data-directory retention through upgrade, uninstall, and repair still requires Windows/macOS acceptance testing.

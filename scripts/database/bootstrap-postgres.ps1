@@ -38,11 +38,11 @@ if (-not (Get-Command psql -ErrorAction SilentlyContinue)) {
     throw "psql was not found. Install PostgreSQL client tools and add its bin directory to PATH."
 }
 
-$adminUser = Read-Host "PostgreSQL administrator username (usually postgres)"
+$adminUser = if ($env:POS_PG_ADMIN_USER) { $env:POS_PG_ADMIN_USER } else { Read-Host "PostgreSQL administrator username (usually postgres)" }
 if ([string]::IsNullOrWhiteSpace($adminUser) -or $adminUser -eq $RuntimeUser -or $adminUser -eq $MigratorUser -or $adminUser -eq $LegacyUser) {
     throw "Administrator username must be provided and must differ from the application roles."
 }
-$adminPassword = Read-SecretText "PostgreSQL administrator password"
+$adminPassword = if ($env:POS_PG_ADMIN_PASSWORD) { $env:POS_PG_ADMIN_PASSWORD } else { Read-SecretText "PostgreSQL administrator password" }
 $runtimePassword = Read-SecretText "New runtime database password (DML only)"
 $migratorPassword = Read-SecretText "New migrator database password (Flyway DDL)"
 if ([string]::IsNullOrWhiteSpace($runtimePassword) -or $runtimePassword.Length -gt 256) {
@@ -170,7 +170,7 @@ WHERE to_regclass('public.flyway_schema_history') IS NOT NULL
     Write-Host "Enter both role names and passwords in Restaurant POS. Passwords are stored in the OS credential vault."
 }
 finally {
-    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:PGPASSWORD, Env:POS_PG_ADMIN_PASSWORD, Env:POS_PG_ADMIN_USER -ErrorAction SilentlyContinue
     $adminPassword = $null
     $runtimePassword = $null
     $migratorPassword = $null

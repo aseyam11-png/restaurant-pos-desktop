@@ -42,6 +42,7 @@ export function buildReportWorkbook({
     ["أسطر بيع بلا تكلفة", profit.uncostedSalesLines, "سطر"],
     ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
     ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
+    ["تنبيه", "الربح الإجمالي لا يخصم الهالك/الاستهلاك اليدوي؛ ولا يمثل صافي الربح", ""],
   ], [34, 24, 16]);
 
   appendSheet(workbook, "الربحية", [
@@ -55,6 +56,7 @@ export function buildReportWorkbook({
     ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
     ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
     ["وقت اللقطة", profit.asOf, ""],
+    ["تنبيه", "الربح الإجمالي لا يخصم الهالك/الاستهلاك اليدوي؛ ولا يمثل صافي الربح", ""],
   ], [36, 24, 16]);
 
   appendSheet(workbook, "المدفوعات", [

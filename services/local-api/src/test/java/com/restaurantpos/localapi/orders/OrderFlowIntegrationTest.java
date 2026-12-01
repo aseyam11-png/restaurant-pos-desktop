@@ -321,6 +321,9 @@ class OrderFlowIntegrationTest {
         assertEquals(new BigDecimal("4.000"), afterPurchases.quantityOnHand());
         assertEquals(new BigDecimal("6.500000"), afterPurchases.averageUnitCost());
         assertEquals(new BigDecimal("26.0000"), afterPurchases.inventoryValue());
+        assertTrue(inventory.listMovements(product.id(), 20).stream()
+            .anyMatch(movement -> movement.movementType().equals("PURCHASE")));
+
 
         OrderView order = orders.createOrder("valuation-sale-" + UUID.randomUUID(), new CreateOrderRequest(
             "Valuation customer", OrderType.TAKEAWAY,
@@ -335,12 +338,18 @@ class OrderFlowIntegrationTest {
         var afterSale = inventory.listBalances("Valued item", false, 10).get(0);
         assertEquals(new BigDecimal("3.000"), afterSale.quantityOnHand());
         assertEquals(new BigDecimal("19.5000"), afterSale.inventoryValue());
+        assertTrue(inventory.listMovements(product.id(), 20).stream()
+            .anyMatch(movement -> movement.movementType().equals("SALE")));
+
 
         orders.cancelOrder(order.id(), "Pre-preparation cancellation");
         var afterCancellation = inventory.listBalances("Valued item", false, 10).get(0);
         assertEquals(new BigDecimal("4.000"), afterCancellation.quantityOnHand());
         assertEquals(new BigDecimal("26.0000"), afterCancellation.inventoryValue());
         assertEquals(new BigDecimal("6.500000"), afterCancellation.averageUnitCost());
+        assertTrue(inventory.listMovements(product.id(), 20).stream()
+            .anyMatch(movement -> movement.movementType().equals("CANCEL_RETURN")));
+
     }
 
     @Test

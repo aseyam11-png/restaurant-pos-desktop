@@ -92,13 +92,13 @@ export function DatabaseSetupGate({ current, api, onConfigured }: Props) {
       <span className="workspace-kicker">FIRST-RUN DATABASE SETUP</span>
       <h1>{current?.configured ? "تعذر الاتصال بقاعدة البيانات" : "إعداد قاعدة بيانات المطعم"}</h1>
       <p className="auth-description">
-        يعتمد البرنامج على PostgreSQL محلي لحفظ المبيعات والمخزون والحسابات. يجب تثبيت PostgreSQL وتشغيله، ثم إنشاء حسابين منفصلين قبل المتابعة.
+        يعتمد البرنامج على PostgreSQL محلي لحفظ المبيعات والمخزون والحسابات. شغّل مساعد التثبيت المناسب لنظام التشغيل من دليل الإعداد؛ سيتحقق من الخدمة ويُعد حساب تشغيل محدود الصلاحيات وحساب ترحيل منفصلاً.
       </p>
       <div className="database-prerequisite">
         <strong>المتطلبات قبل الحفظ</strong>
         <ol>
-          <li>تثبيت PostgreSQL على هذا الكمبيوتر وتشغيل الخدمة.</li>
-          <li>تشغيل سكربت الإعداد من الدليل لإنشاء حساب ترحيل يملك مخطط قاعدة البيانات، وحساب تشغيل بصلاحيات القراءة والكتابة فقط.</li>
+          <li>تشغيل مساعد تثبيت PostgreSQL 18 لنظام التشغيل؛ يعيد استخدام الخدمة الموجودة ويحافظ على مجلد البيانات.</li>
+          <li>إدخال كلمة مرور مدير PostgreSQL وكلمتي مرور منفصلتين للتشغيل والترحيل عند مطالبة المساعد.</li>
           <li>إدخال بيانات الحسابين أدناه. لا يُستخدم حساب الترحيل في استعلامات البيع اليومية.</li>
         </ol>
         <a href="https://github.com/aseyam11-png/restaurant-pos-desktop/blob/phase-0/engineering-baseline/docs/operations/local-database-setup.md" target="_blank" rel="noreferrer">فتح دليل إعداد PostgreSQL</a>

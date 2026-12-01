@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { exportReportWorkbook } from "../lib/reportWorkbook.mjs";
+import { printReportPdf } from "../lib/reportPdf";
 import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProfitSummary, type ProductSalesRow, type PurchaseReportRow, type SalesSummary, type Supplier } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
@@ -7,19 +8,21 @@ type Props = { enabled: boolean; currency: string };
 const REPORT_PAGE_SIZE = 50;
 const EXPORT_PAGE_SIZE = 5_000;
 const MAX_EXPORT_ROWS = 50_000;
+const MAX_PDF_ROWS = 10_000;
+const PDF_PAGE_SIZE = 1_000;
 
 type ReportOffsets = { products: number; purchases: number; expenses: number; shifts: number };
 
-async function loadAllReportPages<T>(loadPage: (offset: number, limit: number) => Promise<T[]>, pageSize: number): Promise<T[]> {
+async function loadAllReportPages<T>(loadPage: (offset: number, limit: number) => Promise<T[]>, pageSize: number, maxRows = MAX_EXPORT_ROWS): Promise<T[]> {
   const rows: T[] = [];
-  for (let offset = 0; offset < MAX_EXPORT_ROWS; offset += pageSize) {
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
     const page = await loadPage(offset, pageSize);
     rows.push(...page);
     if (page.length < pageSize) return rows;
   }
-  const overflow = await loadPage(MAX_EXPORT_ROWS, 1);
+  const overflow = await loadPage(maxRows, 1);
   if (overflow.length > 0) {
-    throw new Error("تجاوزت القائمة حد التصدير الآمن البالغ " + MAX_EXPORT_ROWS + " سجل. قلّص الفترة الزمنية ثم أعد التصدير.");
+    throw new Error("تجاوزت القائمة حد التصدير الآمن البالغ " + maxRows + " سجل. قلّص الفترة الزمنية ثم أعد التصدير.");
   }
   return rows;
 }
@@ -161,6 +164,68 @@ export function ReportsPage({ enabled, currency }: Props) {
     }
   };
 
+  const exportPdf = async () => {
+    if (!summary || !profit || filtersDirty || exporting) return;
+    const frame = document.createElement("iframe");
+    frame.title = "تقرير Restaurant POS للطباعة وحفظ PDF";
+    frame.style.position = "fixed";
+    frame.style.left = "-10000px";
+    frame.style.top = "0";
+    frame.style.width = "1px";
+    frame.style.height = "1px";
+    frame.style.border = "0";
+    document.body.appendChild(frame);
+    setExporting(true);
+    setNotice("");
+    try {
+      const [allProducts, allPurchases, allExpenses, allShifts] = await Promise.all([
+        loadAllReportPages(
+          (offset, limit) => posApi.productSales(from, to, Math.min(limit, 500), offset, snapshotAt),
+          500,
+          MAX_PDF_ROWS,
+        ),
+        loadAllReportPages(
+          (offset, limit) => posApi.purchaseReport(from, to, limit, offset, snapshotAt),
+          PDF_PAGE_SIZE,
+          MAX_PDF_ROWS,
+        ),
+        loadAllReportPages(
+          (offset, limit) => posApi.expensesByRange(
+            localDateBoundary(from, false),
+            localDateBoundary(to, true),
+            limit,
+            offset,
+            snapshotAt,
+          ),
+          PDF_PAGE_SIZE,
+          MAX_PDF_ROWS,
+        ),
+        loadAllReportPages(
+          (offset, limit) => posApi.cashShiftHistory(from, to, limit, offset, snapshotAt),
+          PDF_PAGE_SIZE,
+          MAX_PDF_ROWS,
+        ),
+      ]);
+      await printReportPdf(frame, {
+        summary,
+        profit,
+        currency,
+        paymentMethods,
+        products: allProducts,
+        purchases: allPurchases,
+        suppliers,
+        expenses: allExpenses,
+        shifts: allShifts,
+      });
+      setNotice("تم تجهيز التقرير. في نافذة الطباعة اختر «حفظ كملف PDF». حد كل قائمة 10,000 سجل لحماية الذاكرة.");
+    } catch (error) {
+      frame.remove();
+      setNotice("تعذر تجهيز PDF: " + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <section className="page-panel operations-panel">
       <div className="panel-heading">
@@ -169,6 +234,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <label>من <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} disabled={busy || exporting} /></label>
           <label>إلى <input type="date" value={to} onChange={(event) => setTo(event.target.value)} disabled={busy || exporting} /></label>
           <button className="secondary-action" type="button" onClick={() => void refresh({ products: 0, purchases: 0, expenses: 0, shifts: 0 }, new Date().toISOString())} disabled={!enabled || busy || exporting}>{busy ? "جارٍ التحميل…" : "تطبيق الفترة"}</button>
+          <button className="secondary-action" type="button" onClick={() => void exportPdf()} disabled={!summary || !profit || filtersDirty || busy || exporting}>{exporting ? "جارٍ تجهيز التقرير…" : "طباعة / حفظ PDF"}</button>
           <button className="primary-action compact" type="button" onClick={() => void exportExcel()} disabled={!summary || !profit || filtersDirty || busy || exporting}>{exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel (.xlsx)"}</button>
         </div>
       </div>
@@ -297,7 +363,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         </>
       )}
       <div className="report-export-note">
-        التقرير يعرض تكلفة البضاعة والربح الإجمالي فقط عندما تكون تكلفة كل أسطر البيع معروفة. الربح المعروض قبل الاستردادات؛ الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. الأرصدة التاريخية غير المسعّرة تبقى معلّمة حتى تسوية جرد افتتاحي. تصدير PDF العربي المباشر ما زال مفتوحاً.
+        التقرير يعرض تكلفة البضاعة والربح الإجمالي فقط عندما تكون تكلفة كل أسطر البيع معروفة. الربح الإجمالي قبل الاستردادات والضرائب والمصروفات التشغيلية، ولا يخصم الهالك أو الاستهلاك اليدوي المسجل بحركات المخزون. لا يمثل صافي الربح. الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. PDF يفتح نافذة الطباعة بخطوط النظام واتجاه عربي RTL؛ اختر «حفظ كملف PDF». حد PDF هو 10,000 سجل لكل قائمة، وExcel حتى 50,000.
       </div>
     </section>
   );

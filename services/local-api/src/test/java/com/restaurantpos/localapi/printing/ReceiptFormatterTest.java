@@ -3,6 +3,10 @@ package com.restaurantpos.localapi.printing;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 
 import com.restaurantpos.localapi.printing.CustomerDocumentDtos.CustomerOrderDocument;
 import com.restaurantpos.localapi.printing.CustomerDocumentDtos.CustomerOrderLine;
@@ -85,6 +89,43 @@ class ReceiptFormatterTest {
         assertDoesNotThrow(() -> JavaxPrintTransport.validateWidth(58));
         assertDoesNotThrow(() -> JavaxPrintTransport.validateWidth(80));
         assertThrows(RuntimeException.class, () -> JavaxPrintTransport.validateWidth(57));
+    }
+
+    @Test
+    void narrowThermalReceiptWrapsLongArabicTextWithoutClippingOrDroppingCharacters() {
+        BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 8));
+            FontMetrics metrics = graphics.getFontMetrics();
+
+            String longArabicToken = "مطبخ".repeat(70);
+            List<String> wrapped = JavaxPrintTransport.wrapLines(longArabicToken, 110, metrics);
+
+            assertTrue(wrapped.size() > 1);
+            assertEquals(longArabicToken, String.join("", wrapped));
+            assertTrue(wrapped.stream().allMatch(row -> metrics.stringWidth(row) <= 110));
+        } finally {
+            graphics.dispose();
+        }
+    }
+
+    @Test
+    void receiptWrapperPreservesWordsAndUsesMoreThanOneLineWhenRequired() {
+        BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 8));
+            FontMetrics metrics = graphics.getFontMetrics();
+            String text = "Customer receipt long product name with Arabic فاتورة بيع";
+            List<String> wrapped = JavaxPrintTransport.wrapLines(text, 100, metrics);
+
+            assertTrue(wrapped.size() > 1);
+            assertEquals(text, String.join(" ", wrapped));
+            assertTrue(wrapped.stream().allMatch(row -> metrics.stringWidth(row) <= 100));
+        } finally {
+            graphics.dispose();
+        }
     }
 
     @Test
