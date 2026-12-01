@@ -339,6 +339,45 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void legacyCancellationUsesRecordedSaleMovementNotCurrentProductTrackingFlag() {
+        var category = catalog.createCategory(new CreateCategoryRequest("LegacyCancel-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Legacy tracked stock", "piece", PricingMode.FIXED,
+            new BigDecimal("9.00"), true
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            product.id(), MovementType.RECEIPT, new BigDecimal("5.000"),
+            "Opening stock", "Owner", new BigDecimal("2.00")
+        ));
+
+        OrderView order = orders.createOrder("legacy-cancel-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Legacy cancel customer", OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), new BigDecimal("2.000"), null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+        ));
+        assertEquals(new BigDecimal("3.000"), inventory.listBalances("Legacy tracked stock", false, 10).get(0).quantityOnHand());
+
+        // Simulate an old order whose historical snapshot is unavailable and whose
+        // product was later changed to non-stock-tracked.
+        jdbc.update(
+            "UPDATE order_lines SET stock_tracked_snapshot = FALSE, stock_tracking_snapshot_known = FALSE WHERE order_id = ?",
+            order.id()
+        );
+        jdbc.update("UPDATE products SET stock_tracked = FALSE WHERE id = ?", product.id());
+
+        orders.cancelOrder(order.id(), "Legacy order cancellation");
+
+        var balance = inventory.listBalances("Legacy tracked stock", false, 10).get(0);
+        assertEquals(new BigDecimal("5.000"), balance.quantityOnHand());
+        assertEquals(new BigDecimal("10.0000"), balance.inventoryValue());
+        assertEquals(new BigDecimal("2.000000"), balance.averageUnitCost());
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM inventory_movements WHERE reference_type = 'ORDER' AND reference_id = ? AND movement_type = 'CANCEL_RETURN'",
+            Long.class, order.id()
+        ));
+    }
+
+    @Test
     void readyButUndeliveredPaidOrderCanBeRefundedThenCancelledWithoutDoubleRestock() {
         cashShifts.open(new OpenShiftRequest(new BigDecimal("100.00"), "Owner"));
         var category = catalog.createCategory(new CreateCategoryRequest("ReadyRefund-" + UUID.randomUUID(), 0));

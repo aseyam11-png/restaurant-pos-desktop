@@ -354,18 +354,18 @@ public class OrderService {
 
         // Every non-delivered cancellation reverses the stock consumption made
         // when the order was accepted, regardless of its preparation stage.
+        // The sale movement ledger is authoritative for legacy lines whose
+        // stock-tracking snapshot predates the snapshot migration. Do not infer
+        // historical stock behavior from the product's mutable current setting.
         List<StockReturn> stockReturns = jdbc.query("""
-            SELECT ol.product_id, SUM(ol.quantity) AS quantity,
-                   CASE WHEN COUNT(*) FILTER (WHERE ol.inventory_cost_value IS NULL) = 0
-                        THEN SUM(ol.inventory_cost_value) ELSE NULL END AS cost_value
-            FROM order_lines ol
-            JOIN products p ON p.id = ol.product_id
-            WHERE ol.order_id = ?
-              AND (
-                (ol.stock_tracking_snapshot_known = TRUE AND ol.stock_tracked_snapshot = TRUE)
-                OR (ol.stock_tracking_snapshot_known = FALSE AND p.stock_tracked = TRUE)
-              )
-            GROUP BY ol.product_id
+            SELECT product_id, SUM(-quantity_delta) AS quantity,
+                   CASE WHEN COUNT(*) FILTER (WHERE cost_value IS NULL) = 0
+                        THEN SUM(cost_value) ELSE NULL END AS cost_value
+            FROM inventory_movements
+            WHERE reference_type = 'ORDER'
+              AND reference_id = ?
+              AND movement_type = 'SALE'
+            GROUP BY product_id
             """,
             (rs, row) -> new StockReturn(
                 rs.getObject("product_id", UUID.class),
