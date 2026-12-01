@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import com.restaurantpos.localapi.api.PosException;
 import com.restaurantpos.localapi.auth.AuthDtos.*;
 import com.restaurantpos.localapi.auth.AuthService;
 import com.restaurantpos.localapi.auth.CurrentActor;
