@@ -162,6 +162,27 @@ class OperationsIntegrationTest {
         assertEquals(1L, movements);
     }
     @Test
+    void expenseListSupportsDeterministicOffsetPagination() {
+        OffsetDateTime now = OffsetDateTime.now();
+        expenses.create("expense-page-new-" + UUID.randomUUID(), new CreateExpenseRequest(
+            "Utilities", "Later expense", new BigDecimal("5.00"),
+            PaymentMethod.BANK_CARD, now, "Owner"
+        ));
+        var earlier = expenses.create("expense-page-old-" + UUID.randomUUID(), new CreateExpenseRequest(
+            "Utilities", "Earlier expense", new BigDecimal("7.00"),
+            PaymentMethod.WALLET, now.minusMinutes(1), "Owner"
+        ));
+
+        var beforeSnapshot = expenses.list(now.minusDays(1), now.plusDays(1), 10, 0, now.minusSeconds(5));
+        assertTrue(beforeSnapshot.isEmpty());
+
+        var secondPage = expenses.list(now.minusDays(1), now.plusDays(1), 1, 1, now.plusSeconds(5));
+
+        assertEquals(1, secondPage.size());
+        assertEquals(earlier.id(), secondPage.get(0).id());
+    }
+
+    @Test
     void supplierPaymentsSettleOutstandingBalanceIdempotently() {
         var category = catalog.createCategory(new CreateCategoryRequest("SupplierPay-" + UUID.randomUUID(), 0));
         var product = catalog.createProduct(new CreateProductRequest(

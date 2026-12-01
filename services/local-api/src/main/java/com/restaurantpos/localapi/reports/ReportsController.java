@@ -38,13 +38,15 @@ public class ReportsController {
     @GetMapping("/sales/summary")
     public SalesSummary salesSummary(
         @RequestParam(required = false) LocalDate from,
-        @RequestParam(required = false) LocalDate to
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(required = false) OffsetDateTime asOf
     ) {
         DateRange range = dateRange(from, to);
         LocalDate start = range.start();
         LocalDate end = range.end();
         OffsetDateTime startAt = range.startAt();
         OffsetDateTime endAt = range.endAt();
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
 
         SummaryRow totals = jdbc.query(
             """
@@ -53,7 +55,7 @@ public class ReportsController {
               COUNT(*) FILTER (WHERE preparation_status = 'CANCELLED') AS cancelled_count,
               COALESCE(SUM(total) FILTER (WHERE preparation_status <> 'CANCELLED'), 0) AS order_value
             FROM orders
-            WHERE created_at >= ? AND created_at < ?
+            WHERE created_at >= ? AND created_at < ? AND created_at <= ?
             """,
             rs -> rs.next() ? new SummaryRow(
                 rs.getLong("completed_count"),
@@ -61,7 +63,8 @@ public class ReportsController {
                 rs.getBigDecimal("order_value")
             ) : new SummaryRow(0, 0, BigDecimal.ZERO),
             startAt,
-            endAt
+            endAt,
+            snapshotAt
         );
 
         PaymentTotals payments = jdbc.query(
@@ -73,6 +76,7 @@ public class ReportsController {
             FROM payments p
             JOIN orders o ON o.id = p.order_id
             WHERE o.created_at >= ? AND o.created_at < ?
+              AND o.created_at <= ? AND p.created_at <= ?
             """,
             rs -> rs.next() ? new PaymentTotals(
                 rs.getBigDecimal("collected"),
@@ -80,7 +84,9 @@ public class ReportsController {
                 rs.getBigDecimal("refunded")
             ) : new PaymentTotals(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
             startAt,
-            endAt
+            endAt,
+            snapshotAt,
+            snapshotAt
         );
 
         return new SalesSummary(
@@ -101,10 +107,14 @@ public class ReportsController {
     public List<ProductSalesRow> productSales(
         @RequestParam(required = false) LocalDate from,
         @RequestParam(required = false) LocalDate to,
-        @RequestParam(defaultValue = "50") int limit
+        @RequestParam(defaultValue = "50") int limit,
+        @RequestParam(defaultValue = "0") int offset,
+        @RequestParam(required = false) OffsetDateTime asOf
     ) {
         DateRange range = dateRange(from, to);
         int safeLimit = Math.max(1, Math.min(limit, 500));
+        int safeOffset = safeOffset(offset);
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
         return jdbc.query(
             """
             SELECT l.product_id, l.product_no_snapshot, l.product_name_snapshot,
@@ -113,9 +123,10 @@ public class ReportsController {
             JOIN orders o ON o.id = l.order_id
             WHERE o.created_at >= ? AND o.created_at < ?
               AND o.preparation_status <> 'CANCELLED'
+              AND o.created_at <= ?
             GROUP BY l.product_id, l.product_no_snapshot, l.product_name_snapshot
-            ORDER BY quantity_sold DESC, gross_value DESC
-            LIMIT ?
+            ORDER BY quantity_sold DESC, gross_value DESC, l.product_id ASC
+            LIMIT ? OFFSET ?
             """,
             (rs, row) -> new ProductSalesRow(
                 rs.getObject("product_id", UUID.class),
@@ -126,20 +137,24 @@ public class ReportsController {
             ),
             range.startAt(),
             range.endAt(),
-            safeLimit
+            snapshotAt,
+            safeLimit,
+            safeOffset
         );
     }
 
     @GetMapping("/sales/payment-methods")
     public List<PaymentMethodSummary> paymentMethods(
         @RequestParam(required = false) LocalDate from,
-        @RequestParam(required = false) LocalDate to
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(required = false) OffsetDateTime asOf
     ) {
         DateRange range = dateRange(from, to);
         LocalDate start = range.start();
         LocalDate end = range.end();
         OffsetDateTime startAt = range.startAt();
         OffsetDateTime endAt = range.endAt();
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
         return jdbc.query(
             """
             SELECT p.method,
@@ -150,6 +165,7 @@ public class ReportsController {
             FROM payments p
             JOIN orders o ON o.id = p.order_id
             WHERE o.created_at >= ? AND o.created_at < ?
+              AND o.created_at <= ? AND p.created_at <= ?
             GROUP BY p.method
             ORDER BY p.method
             """,
@@ -160,7 +176,7 @@ public class ReportsController {
                 rs.getBigDecimal("pending_amount"),
                 rs.getBigDecimal("refunded_amount")
             ),
-            startAt, endAt
+            startAt, endAt, snapshotAt, snapshotAt
         );
     }
 
@@ -168,20 +184,24 @@ public class ReportsController {
     public List<CashShiftRow> cashShifts(
         @RequestParam(required = false) LocalDate from,
         @RequestParam(required = false) LocalDate to,
-        @RequestParam(defaultValue = "100") int limit
+        @RequestParam(defaultValue = "100") int limit,
+        @RequestParam(defaultValue = "0") int offset,
+        @RequestParam(required = false) OffsetDateTime asOf
     ) {
         DateRange range = dateRange(from, to);
         LocalDate start = range.start();
         LocalDate end = range.end();
         int safeLimit = Math.max(1, Math.min(limit, 5000));
+        int safeOffset = safeOffset(offset);
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
         return jdbc.query(
             """
             SELECT id, shift_no, status, currency, opening_cash, expected_cash,
                    counted_cash, variance, opened_at, closed_at
             FROM cash_shifts
-            WHERE opened_at >= ? AND opened_at < ?
-            ORDER BY opened_at DESC
-            LIMIT ?
+            WHERE opened_at >= ? AND opened_at < ? AND opened_at <= ?
+            ORDER BY opened_at DESC, id DESC
+            LIMIT ? OFFSET ?
             """,
             (rs, row) -> new CashShiftRow(
                 rs.getObject("id", UUID.class),
@@ -197,7 +217,9 @@ public class ReportsController {
             ),
             range.startAt(),
             range.endAt(),
-            safeLimit
+            snapshotAt,
+            safeLimit,
+            safeOffset
         );
     }
 
@@ -205,18 +227,22 @@ public class ReportsController {
     public List<PurchaseReportRow> purchases(
         @RequestParam(required = false) LocalDate from,
         @RequestParam(required = false) LocalDate to,
-        @RequestParam(defaultValue = "5000") int limit
+        @RequestParam(defaultValue = "5000") int limit,
+        @RequestParam(defaultValue = "0") int offset,
+        @RequestParam(required = false) OffsetDateTime asOf
     ) {
         DateRange range = dateRange(from, to);
         int safeLimit = Math.max(1, Math.min(limit, 5000));
+        int safeOffset = safeOffset(offset);
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
         return jdbc.query(
             """
             SELECT id, purchase_no, supplier_id, status, payment_status,
                    total, paid_amount, due_amount, currency, purchased_at, created_by
             FROM purchases
-            WHERE purchased_at >= ? AND purchased_at < ?
+            WHERE purchased_at >= ? AND purchased_at < ? AND created_at <= ?
             ORDER BY purchased_at DESC, purchase_no DESC
-            LIMIT ?
+            LIMIT ? OFFSET ?
             """,
             (rs, row) -> new PurchaseReportRow(
                 rs.getObject("id", UUID.class),
@@ -233,8 +259,14 @@ public class ReportsController {
             ),
             range.startAt(),
             range.endAt(),
-            safeLimit
+            snapshotAt,
+            safeLimit,
+            safeOffset
         );
+    }
+
+    private static int safeOffset(int requested) {
+        return Math.max(0, Math.min(requested, 1_000_000));
     }
 
     public record PaymentMethodSummary(

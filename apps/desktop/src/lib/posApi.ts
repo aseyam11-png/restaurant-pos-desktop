@@ -544,29 +544,33 @@ export const posApi = {
   unassignedDineInOrders: () =>
     apiRequest<UnassignedDineInOrder[]>("GET", "/api/v1/dining/unassigned-orders"),
   diningTables: () => apiRequest<DiningTable[]>("GET", "/api/v1/dining/tables"),
-  salesSummary: (from?: string, to?: string) => {
+  salesSummary: (from?: string, to?: string, asOf?: string) => {
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<SalesSummary>("GET", `/api/v1/reports/sales/summary?${params.toString()}`);
   },
-  paymentMethods: (from?: string, to?: string) => {
+  paymentMethods: (from?: string, to?: string, asOf?: string) => {
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<PaymentMethodSummary[]>("GET", `/api/v1/reports/sales/payment-methods?${params.toString()}`);
   },
-  cashShiftHistory: (from?: string, to?: string, limit = 5000) => {
-    const params = new URLSearchParams({ limit: String(limit) });
+  cashShiftHistory: (from?: string, to?: string, limit = 5000, offset = 0, asOf?: string) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<CashShiftReportRow[]>("GET", `/api/v1/reports/cash-shifts?${params.toString()}`);
   },
 
-  productSales: (from?: string, to?: string, limit = 200) => {
-    const params = new URLSearchParams({ limit: String(limit) });
+  productSales: (from?: string, to?: string, limit = 200, offset = 0, asOf?: string) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<ProductSalesRow[]>("GET", `/api/v1/reports/sales/products?${params.toString()}`);
   },
   deliveryRiders: (query = "") => apiRequest<DeliveryRider[]>("GET", `/api/v1/delivery/riders${query ? `?query=${encodeURIComponent(query)}` : ""}`),
@@ -587,8 +591,9 @@ export const posApi = {
   createSupplier: (body: { name: string; phone?: string; email?: string; notes?: string }) =>
     apiRequest<Supplier>("POST", "/api/v1/suppliers", body),
   purchases: (limit = 100) => apiRequest<PurchaseView[]>("GET", `/api/v1/purchases?limit=${limit}`),
-  purchaseReport: (from: string, to: string, limit = 5000) => {
-    const params = new URLSearchParams({ from, to, limit: String(limit) });
+  purchaseReport: (from: string, to: string, limit = 5000, offset = 0, asOf?: string) => {
+    const params = new URLSearchParams({ from, to, limit: String(limit), offset: String(offset) });
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<PurchaseReportRow[]>("GET", `/api/v1/reports/purchases?${params.toString()}`);
   },
   createPurchase: (body: unknown, key: string) =>
@@ -596,10 +601,11 @@ export const posApi = {
   supplierPayment: (purchaseId: string, body: { amount: number; method: PaymentMethod; recordedBy: string }, key: string) =>
     apiRequest<unknown>("POST", `/api/v1/purchases/${encodeURIComponent(purchaseId)}/payments`, body, key),
   expenses: (limit = 100) => apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?limit=${limit}`),
-  expensesByRange: (from?: string, to?: string, limit = 5000) => {
-    const params = new URLSearchParams({ limit: String(limit) });
+  expensesByRange: (from?: string, to?: string, limit = 5000, offset = 0, asOf?: string) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
     return apiRequest<ExpenseView[]>("GET", `/api/v1/expenses?${params.toString()}`);
   },
   createExpense: (body: unknown, key: string) =>

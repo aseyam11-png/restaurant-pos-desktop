@@ -13,5 +13,5 @@ public class ExpenseController {
  public ExpenseController(ExpenseService service){this.service=service;}
  @PostMapping public ResponseEntity<ExpenseView> create(@RequestHeader("Idempotency-Key")String key,@Valid @RequestBody CreateExpenseRequest request){return ResponseEntity.ok(service.create(key,request));}
  @GetMapping("/{id}") public ExpenseView get(@PathVariable UUID id){return service.get(id);}
- @GetMapping public List<ExpenseView> list(@RequestParam(required=false)OffsetDateTime from,@RequestParam(required=false)OffsetDateTime to,@RequestParam(defaultValue="100")int limit){return service.list(from,to,limit);}
+ @GetMapping public List<ExpenseView> list(@RequestParam(required=false)OffsetDateTime from,@RequestParam(required=false)OffsetDateTime to,@RequestParam(defaultValue="100")int limit,@RequestParam(defaultValue="0")int offset,@RequestParam(required=false)OffsetDateTime asOf){return service.list(from,to,limit,offset,asOf);}
 }

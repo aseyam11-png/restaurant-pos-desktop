@@ -76,6 +76,26 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$[0].paymentCount").value(1))
             .andExpect(jsonPath("$[0].confirmedAmount").value(12.5))
             .andExpect(jsonPath("$[0].pendingAmount").value(0));
+
+        String beforeOrder = java.time.OffsetDateTime.now().minusSeconds(5).toString();
+        mvc.perform(get("/api/v1/reports/sales/summary")
+            .param("from", date)
+            .param("to", date)
+            .param("asOf", beforeOrder)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.orders").value(0))
+            .andExpect(jsonPath("$.orderValue").value(0.0));
+
+        mvc.perform(get("/api/v1/reports/sales/payment-methods")
+            .param("from", date)
+            .param("to", date)
+            .param("asOf", beforeOrder)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -102,6 +122,16 @@ class ReportsIntegrationTest {
             "Purchase report test",
             now
         ));
+        var second = purchases.create("purchase-report-second-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), BigDecimal.ONE, new BigDecimal("2.00"))),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            "ILS",
+            "Purchase report test",
+            now.minusMinutes(1)
+        ));
         purchases.create("purchase-report-out-" + UUID.randomUUID(), new CreatePurchaseRequest(
             null,
             List.of(new PurchaseLineRequest(product.id(), BigDecimal.ONE, new BigDecimal("2.00"))),
@@ -117,7 +147,7 @@ class ReportsIntegrationTest {
         mvc.perform(get("/api/v1/reports/purchases")
             .param("from", date)
             .param("to", date)
-            .param("limit", "5000")
+            .param("limit", "1")
             .header("X-POS-Local-Token", "integration-test-token")
             .header("Authorization", "Bearer " + owner.accessToken()))
             .andExpect(status().isOk())
@@ -125,6 +155,17 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$[0].id").value(included.id().toString()))
             .andExpect(jsonPath("$[0].purchaseNumber").value(included.purchaseNumber()))
             .andExpect(jsonPath("$[0].total").value(2.0));
+
+        mvc.perform(get("/api/v1/reports/purchases")
+            .param("from", date)
+            .param("to", date)
+            .param("limit", "1")
+            .param("offset", "1")
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(second.id().toString()));
     }
 
     @Test
