@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { exportReportWorkbook } from "../lib/reportWorkbook.mjs";
-import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProductSalesRow, type PurchaseReportRow, type SalesSummary, type Supplier } from "../lib/posApi";
+import { posApi, type CashShiftReportRow, type ExpenseView, type PaymentMethodSummary, type ProfitSummary, type ProductSalesRow, type PurchaseReportRow, type SalesSummary, type Supplier } from "../lib/posApi";
 
 type Props = { enabled: boolean; currency: string };
 
@@ -49,6 +49,7 @@ export function ReportsPage({ enabled, currency }: Props) {
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
   const [summary, setSummary] = useState<SalesSummary | null>(null);
+  const [profit, setProfit] = useState<ProfitSummary | null>(null);
   const [products, setProducts] = useState<ProductSalesRow[]>([]); 
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodSummary[]>([]);
   const [purchases, setPurchases] = useState<PurchaseReportRow[]>([]);
@@ -60,6 +61,7 @@ export function ReportsPage({ enabled, currency }: Props) {
   const [offsets, setOffsets] = useState<ReportOffsets>({ products: 0, purchases: 0, expenses: 0, shifts: 0 });
   const [snapshotAt, setSnapshotAt] = useState(() => new Date().toISOString());
   const [notice, setNotice] = useState("");
+  const filtersDirty = summary !== null && (summary.from !== from || summary.to !== to);
 
   const refresh = async (nextOffsets: ReportOffsets = offsets, nextSnapshotAt = snapshotAt) => {
     if (from > to) {
@@ -69,10 +71,11 @@ export function ReportsPage({ enabled, currency }: Props) {
     setBusy(true);
     setNotice("");
     try {
-      const [summaryResult, productRows, methodRows, purchaseRows, supplierRows, expenseRows, shiftRows] = await Promise.all([
+      const [summaryResult, productRows, methodRows, profitResult, purchaseRows, supplierRows, expenseRows, shiftRows] = await Promise.all([
         posApi.salesSummary(from, to, nextSnapshotAt),
         posApi.productSales(from, to, REPORT_PAGE_SIZE, nextOffsets.products, nextSnapshotAt),
         posApi.paymentMethods(from, to, nextSnapshotAt),
+        posApi.profitSummary(from, to, nextSnapshotAt),
         posApi.purchaseReport(from, to, REPORT_PAGE_SIZE, nextOffsets.purchases, nextSnapshotAt),
         posApi.suppliers(),
         posApi.expensesByRange(
@@ -85,6 +88,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         posApi.cashShiftHistory(from, to, REPORT_PAGE_SIZE, nextOffsets.shifts, nextSnapshotAt),
       ]);
       setSummary(summaryResult);
+      setProfit(profitResult);
       setProducts(productRows);
       setPaymentMethods(methodRows);
       setPurchases(purchaseRows);
@@ -105,7 +109,7 @@ export function ReportsPage({ enabled, currency }: Props) {
   }, [enabled]);
 
   const exportExcel = async () => {
-    if (!summary || exporting) return;
+    if (!summary || !profit || filtersDirty || exporting) return;
     setExporting(true);
     setNotice("");
     try {
@@ -138,6 +142,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         summary,
         currency,
         paymentMethods,
+        profit,
         products: allProducts,
         purchases: allPurchases,
         suppliers,
@@ -164,7 +169,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <label>من <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} disabled={busy || exporting} /></label>
           <label>إلى <input type="date" value={to} onChange={(event) => setTo(event.target.value)} disabled={busy || exporting} /></label>
           <button className="secondary-action" type="button" onClick={() => void refresh({ products: 0, purchases: 0, expenses: 0, shifts: 0 }, new Date().toISOString())} disabled={!enabled || busy || exporting}>{busy ? "جارٍ التحميل…" : "تطبيق الفترة"}</button>
-          <button className="primary-action compact" type="button" onClick={() => void exportExcel()} disabled={!summary || busy || exporting}>{exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel (.xlsx)"}</button>
+          <button className="primary-action compact" type="button" onClick={() => void exportExcel()} disabled={!summary || !profit || filtersDirty || busy || exporting}>{exporting ? "جارٍ تجهيز Excel…" : "تصدير Excel (.xlsx)"}</button>
         </div>
       </div>
       {notice && <div className="inline-notice error" role="alert">{notice}</div>}
@@ -177,6 +182,23 @@ export function ReportsPage({ enabled, currency }: Props) {
             <article><small>التحصيلات المؤكدة</small><strong>{money(summary.confirmedCollections, currency)}</strong><span>دفعات مؤكدة فقط</span></article>
             <article><small>دفعات بانتظار التأكيد</small><strong>{money(summary.pendingConfirmations, currency)}</strong><span>محفظة أو بطاقة خارجية</span></article>
             <article><small>المبالغ المستردة</small><strong>{money(summary.refundedAmount, currency)}</strong><span>الاستردادات المسجلة</span></article>
+          </div>
+          <div className="report-grid report-grid-compact">
+            <article>
+              <small>تكلفة البضاعة المباعة</small>
+              <strong>{profit?.salesCostComplete && profit.costOfGoodsSold !== null ? money(profit.costOfGoodsSold, currency) : "غير مكتملة"}</strong>
+              <span>{profit?.uncostedSalesLines ? profit.uncostedSalesLines + " سطر بيع بلا تكلفة" : "تكلفة الأسطر المسعّرة"}</span>
+            </article>
+            <article>
+              <small>الربح الإجمالي قبل الاستردادات</small>
+              <strong>{profit?.grossProfitBeforeRefunds !== null && profit?.grossProfitBeforeRefunds !== undefined ? money(profit.grossProfitBeforeRefunds, currency) : "غير متاح"}</strong>
+              <span>{profit?.grossMarginPercent === null || profit?.grossMarginPercent === undefined ? "هامش الربح غير مكتمل" : profit.grossMarginPercent.toFixed(2) + "% هامش إجمالي"}</span>
+            </article>
+            <article>
+              <small>قيمة المخزون الحالي</small>
+              <strong>{profit?.inventoryValuationComplete && profit.inventoryValue !== null ? money(profit.inventoryValue, currency) : "غير مكتملة"}</strong>
+              <span>{profit?.unvaluedStockItems ? profit.unvaluedStockItems + " صنف مخزون غير مُقيّم" : "جميع الأرصدة الحالية مُقيّمة"}</span>
+            </article>
           </div>
           <div className="panel-subheading"><h3>التحصيل حسب طريقة الدفع</h3><span>الدفعات المؤكدة والمعلّقة والمستردة</span></div>
           <div className="payment-method-report">
@@ -208,9 +230,9 @@ export function ReportsPage({ enabled, currency }: Props) {
               </tbody></table>
           </div>
           <div className="report-pagination">
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.purchases === 0} onClick={() => void refresh({ ...offsets, purchases: Math.max(0, offsets.purchases - REPORT_PAGE_SIZE) })}>السابق</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || offsets.purchases === 0} onClick={() => void refresh({ ...offsets, purchases: Math.max(0, offsets.purchases - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.purchases + 1}–{offsets.purchases + purchases.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || purchases.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, purchases: offsets.purchases + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || purchases.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, purchases: offsets.purchases + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
 
           <div className="panel-subheading"><h3>المصروفات</h3><span>السجلات {offsets.expenses + 1}–{offsets.expenses + expenses.length} في الصفحة</span></div>
@@ -227,9 +249,9 @@ export function ReportsPage({ enabled, currency }: Props) {
               </tbody></table>
           </div>
           <div className="report-pagination">
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.expenses === 0} onClick={() => void refresh({ ...offsets, expenses: Math.max(0, offsets.expenses - REPORT_PAGE_SIZE) })}>السابق</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || offsets.expenses === 0} onClick={() => void refresh({ ...offsets, expenses: Math.max(0, offsets.expenses - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.expenses + 1}–{offsets.expenses + expenses.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || expenses.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, expenses: offsets.expenses + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || expenses.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, expenses: offsets.expenses + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
 
           <div className="panel-subheading"><h3>الورديات والصندوق</h3><span>السجلات {offsets.shifts + 1}–{offsets.shifts + shifts.length} في الصفحة</span></div>
@@ -243,9 +265,9 @@ export function ReportsPage({ enabled, currency }: Props) {
               </tbody></table>
           </div>
           <div className="report-pagination">
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.shifts === 0} onClick={() => void refresh({ ...offsets, shifts: Math.max(0, offsets.shifts - REPORT_PAGE_SIZE) })}>السابق</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || offsets.shifts === 0} onClick={() => void refresh({ ...offsets, shifts: Math.max(0, offsets.shifts - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.shifts + 1}–{offsets.shifts + shifts.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || shifts.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, shifts: offsets.shifts + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || shifts.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, shifts: offsets.shifts + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
           <div className="report-note">
             المنطقة الزمنية التي يستخدمها endpoint الحالي: {summary.reportingTimeZone}. لا يعرض هذا التقرير صافي الربح؛ لا توجد بعد تسوية محاسبية كاملة لتكاليف البضاعة والمصروفات والمخزون. كذلك لا تساوِ بين قيمة الطلبات والتحصيل الفعلي.
@@ -268,14 +290,14 @@ export function ReportsPage({ enabled, currency }: Props) {
             </table>
           </div>
           <div className="report-pagination">
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.products === 0} onClick={() => void refresh({ ...offsets, products: Math.max(0, offsets.products - REPORT_PAGE_SIZE) })}>السابق</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || offsets.products === 0} onClick={() => void refresh({ ...offsets, products: Math.max(0, offsets.products - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.products + 1}–{offsets.products + products.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || products.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, products: offsets.products + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || filtersDirty || products.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, products: offsets.products + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
         </>
       )}
       <div className="report-export-note">
-        التقارير قابلة للتصفح على صفحات. ملف Excel يجمع جميع الصفحات حتى 50,000 سجل لكل قائمة؛ عند تجاوز الحد يُلغى التصدير بدلاً من إنشاء ملف ناقص. تصدير PDF المباشر لم يُنفّذ بعد، كما لا يحسب التقرير تكلفة البضاعة المباعة أو صافي الربح.
+        التقرير يعرض تكلفة البضاعة والربح الإجمالي فقط عندما تكون تكلفة كل أسطر البيع معروفة. الربح المعروض قبل الاستردادات؛ الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. الأرصدة التاريخية غير المسعّرة تبقى معلّمة حتى تسوية جرد افتتاحي. تصدير PDF العربي المباشر ما زال مفتوحاً.
       </div>
     </section>
   );

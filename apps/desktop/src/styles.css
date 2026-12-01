@@ -465,3 +465,12 @@ tbody tr:hover { background: #1d2326; }
 .report-pagination span { color:#8e9a9d; font-size:9px; min-width:150px; text-align:center; }
 .report-pagination .secondary-action { min-height:30px; padding:0 12px; }
 @media (max-width: 600px) { .report-pagination { justify-content:space-between; } .report-pagination span { min-width:0; } }
+
+.inventory-valuation-panel { display:grid; grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(180px,1fr) auto; align-items:end; gap:12px; margin:12px 0 16px; padding:14px; border:1px solid #414b4f; border-radius:6px; background:#171d20; }
+.inventory-valuation-panel p { margin:5px 0 0; color:#879397; font-size:10px; line-height:1.7; }
+.inventory-valuation-panel label { display:grid; gap:5px; color:#9ea8a9; font-size:10px; }
+.inventory-valuation-panel input { width:100%; min-width:0; height:35px; padding:0 9px; border:1px solid #3d474b; border-radius:4px; color:#eee; background:#121719; }
+.inventory-valuation-actions { display:flex; align-items:center; gap:7px; }
+.inline-notice.success { margin:10px 0; padding:10px 12px; border:1px solid #355446; border-radius:4px; color:#a9cfb7; background:#17251f; font-size:11px; }
+@media (max-width: 800px) { .inventory-valuation-panel { grid-template-columns:1fr 1fr; } .inventory-valuation-panel > div:first-child { grid-column:1/-1; } }
+@media (max-width: 520px) { .inventory-valuation-panel { grid-template-columns:1fr; } .inventory-valuation-panel > div:first-child { grid-column:auto; } .inventory-valuation-actions { justify-content:flex-start; } }

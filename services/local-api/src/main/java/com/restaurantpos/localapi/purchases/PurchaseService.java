@@ -16,14 +16,15 @@ import com.restaurantpos.localapi.cash.CashShiftService;
 import com.restaurantpos.localapi.cash.CashShiftService.Direction;
 import com.restaurantpos.localapi.cash.CashShiftService.MovementType;
 import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
+import com.restaurantpos.localapi.inventory.InventoryValuationService;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PurchaseService {
- private final JdbcTemplate jdbc;private final CashShiftService cash;
- public PurchaseService(JdbcTemplate jdbc,CashShiftService cash){this.jdbc=jdbc;this.cash=cash;}
+ private final JdbcTemplate jdbc;private final CashShiftService cash;private final InventoryValuationService valuation;
+ public PurchaseService(JdbcTemplate jdbc,CashShiftService cash,InventoryValuationService valuation){this.jdbc=jdbc;this.cash=cash;this.valuation=valuation;}
  @Transactional
  public PurchaseView create(String key,CreatePurchaseRequest request){
   if(key==null||key.isBlank()||key.length()>128)throw PosException.badRequest("IDEMPOTENCY_KEY_REQUIRED","Idempotency-Key is required.");
@@ -55,6 +56,19 @@ public class PurchaseService {
   BigDecimal discount=money(request.discountAmount()==null?BigDecimal.ZERO:request.discountAmount());
   if(discount.compareTo(subtotal)>0)throw PosException.badRequest("DISCOUNT_EXCEEDS_SUBTOTAL","Purchase discount cannot exceed subtotal.");
   BigDecimal total=subtotal.subtract(discount).setScale(2);
+  BigDecimal remainingDiscount=discount;
+  List<PreparedLine> costedLines=new ArrayList<>();
+  for(int i=0;i<lines.size();i++){
+   PreparedLine line=lines.get(i);
+   BigDecimal proportional=i==lines.size()-1?remainingDiscount:
+     discount.multiply(line.total()).divide(subtotal,2,RoundingMode.HALF_UP);
+   BigDecimal allocated=proportional.min(remainingDiscount).min(line.total()).max(BigDecimal.ZERO).setScale(2);
+   remainingDiscount=remainingDiscount.subtract(allocated).max(BigDecimal.ZERO).setScale(2);
+   BigDecimal netTotal=line.total().subtract(allocated).setScale(2);
+   BigDecimal netUnitCost=netTotal.divide(line.quantity(),6,RoundingMode.HALF_UP);
+   costedLines.add(new PreparedLine(line.product(),line.quantity(),line.cost(),line.total(),allocated,netTotal,netUnitCost));
+  }
+  lines=costedLines;
   BigDecimal paid=money(request.paidAmount());
   if(paid.compareTo(total)>0)throw PosException.badRequest("PAYMENT_EXCEEDS_PURCHASE","Paid amount cannot exceed purchase total.");
   if(paid.signum()>0&&request.paymentMethod()==null)throw PosException.badRequest("PURCHASE_PAYMENT_METHOD_REQUIRED","Select a payment method when recording a paid amount.");
@@ -68,15 +82,15 @@ public class PurchaseService {
    """,purchaseId,request.supplierId(),subtotal,discount,total,paid,due,currency,request.paymentMethod()==null?null:request.paymentMethod().name(),paymentStatus,shiftId,purchasedAt,CurrentActor.name());
   for(PreparedLine line:lines){
    jdbc.update("""
-    INSERT INTO purchase_lines(id,purchase_id,product_id,product_no_snapshot,product_name_snapshot,unit_snapshot,quantity,unit_cost,line_total)
-    VALUES(?,?,?,?,?,?,?,?,?)
-    """,UUID.randomUUID(),purchaseId,line.product().id(),line.product().number(),line.product().name(),line.product().unit(),line.quantity(),line.cost(),line.total());
-   int changed=jdbc.update("UPDATE inventory_balances SET quantity_on_hand=quantity_on_hand+?,updated_at=now() WHERE product_id=?",line.quantity(),line.product().id());
-   if(changed==0)throw PosException.conflict("INVENTORY_BALANCE_MISSING","Inventory balance is missing for a purchased product.");
-   jdbc.update("""
-    INSERT INTO inventory_movements(id,product_id,movement_type,quantity_delta,reference_type,reference_id,reason,created_by)
-    VALUES(?,?,'PURCHASE',?,'PURCHASE',?,'Supplier purchase posted',?)
-    """,UUID.randomUUID(),line.product().id(),line.quantity(),purchaseId,CurrentActor.name());
+    INSERT INTO purchase_lines(
+      id,purchase_id,product_id,product_no_snapshot,product_name_snapshot,unit_snapshot,
+      quantity,unit_cost,line_total,discount_allocated,net_unit_cost
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    """,UUID.randomUUID(),purchaseId,line.product().id(),line.product().number(),line.product().name(),line.product().unit(),line.quantity(),line.cost(),line.total(),line.discountAllocated(),line.netUnitCost();
+   valuation.receive(
+    line.product().id(),line.quantity(),line.netTotal(),"PURCHASE","PURCHASE",purchaseId,
+    "Supplier purchase posted",CurrentActor.name()
+   );
   }
   if(paid.signum()>0){
    jdbc.update("""
@@ -114,6 +128,10 @@ public class PurchaseService {
  private static String hash(CreatePurchaseRequest r){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(r.toString().getBytes(StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException("SHA-256 unavailable",e);}}
  private record Existing(String hash,UUID purchaseId){}
  private record ProductRow(UUID id,long number,String name,String unit,boolean stockTracked){}
- private record PreparedLine(ProductRow product,BigDecimal quantity,BigDecimal cost,BigDecimal total){}
+ private record PreparedLine(ProductRow product,BigDecimal quantity,BigDecimal cost,BigDecimal total,BigDecimal discountAllocated,BigDecimal netTotal,BigDecimal netUnitCost){
+  private PreparedLine(ProductRow product,BigDecimal quantity,BigDecimal cost,BigDecimal total){
+   this(product,quantity,cost,total,BigDecimal.ZERO.setScale(2),total,cost);
+  }
+ }
  private record Header(UUID id,long number,UUID supplierId,String status,String paymentStatus,BigDecimal subtotal,BigDecimal discount,BigDecimal total,BigDecimal paid,BigDecimal due,String currency,String method,OffsetDateTime purchasedAt,String createdBy){}
 }

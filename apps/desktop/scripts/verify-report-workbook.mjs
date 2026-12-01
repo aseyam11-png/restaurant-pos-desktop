@@ -15,6 +15,21 @@ const sample = {
     refundedAmount: 20,
   },
   currency: "ILS",
+  profit: {
+    from: "2026-11-01",
+    to: "2026-11-30",
+    asOf: "2026-11-30T23:59:59+02:00",
+    soldLines: 12,
+    uncostedSalesLines: 0,
+    salesCostComplete: true,
+    salesAfterDiscountBeforeTax: 400,
+    costOfGoodsSold: 180,
+    grossProfitBeforeRefunds: 220,
+    grossMarginPercent: 55,
+    inventoryValuationComplete: false,
+    unvaluedStockItems: 1,
+    inventoryValue: null,
+  },
   paymentMethods: [{
     method: "CASH",
     paymentCount: 8,
@@ -70,6 +85,7 @@ const sample = {
 const workbook = buildReportWorkbook(sample);
 assert.deepEqual(workbook.SheetNames, [
   "ملخص",
+  "الربحية",
   "المدفوعات",
   "المنتجات",
   "المشتريات",
@@ -84,6 +100,10 @@ assert.deepEqual(reopened.SheetNames, workbook.SheetNames);
 
 const summaryRows = XLSX.utils.sheet_to_json(reopened.Sheets["ملخص"], { header: 1 });
 assert.ok(summaryRows.some((row) => row[0] === "عدد الطلبات غير الملغاة" && row[1] === 12));
+
+const profitRows = XLSX.utils.sheet_to_json(reopened.Sheets["الربحية"], { header: 1 });
+assert.ok(profitRows.some((row) => row[0] === "الربح الإجمالي قبل الاستردادات" && row[1] === 220));
+assert.ok(profitRows.some((row) => row[0] === "قيمة المخزون" && row[1] === "غير مكتملة"));
 
 const productSheet = reopened.Sheets["المنتجات"];
 assert.equal(productSheet.B2.t, "s", "User-controlled product names must remain text cells, not formulas.");

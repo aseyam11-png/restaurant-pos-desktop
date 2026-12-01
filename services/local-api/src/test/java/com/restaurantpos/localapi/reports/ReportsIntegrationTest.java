@@ -77,6 +77,16 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$[0].confirmedAmount").value(12.5))
             .andExpect(jsonPath("$[0].pendingAmount").value(0));
 
+        mvc.perform(get("/api/v1/reports/sales/profit")
+            .param("from", date)
+            .param("to", date)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.salesCostComplete").value(false))
+            .andExpect(jsonPath("$.uncostedSalesLines").value(1))
+            .andExpect(jsonPath("$.grossProfitBeforeRefunds").value((Object) null));
+
         String beforeOrder = java.time.OffsetDateTime.now().minusSeconds(5).toString();
         mvc.perform(get("/api/v1/reports/sales/summary")
             .param("from", date)

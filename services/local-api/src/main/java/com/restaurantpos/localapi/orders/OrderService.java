@@ -17,6 +17,7 @@ import com.restaurantpos.localapi.cash.CashShiftService;
 import com.restaurantpos.localapi.cash.CashShiftService.Direction;
 import com.restaurantpos.localapi.cash.CashShiftService.MovementType;
 import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
+import com.restaurantpos.localapi.inventory.InventoryValuationService;
 import com.restaurantpos.localapi.orders.OrderDtos.*;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,10 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderService {
     private final JdbcTemplate jdbc;
     private final CashShiftService cashShifts;
+    private final InventoryValuationService valuation;
 
-    public OrderService(JdbcTemplate jdbc, CashShiftService cashShifts) {
+    public OrderService(JdbcTemplate jdbc, CashShiftService cashShifts, InventoryValuationService valuation) {
         this.jdbc = jdbc;
         this.cashShifts = cashShifts;
+        this.valuation = valuation;
     }
 
     @Transactional
@@ -143,11 +146,15 @@ public class OrderService {
         );
 
         for (PreparedLine line : preparedLines) {
+            InventoryValuationService.CostSnapshot cost = line.product().stockTracked()
+                ? valuation.consumeSale(line.product().id(), line.quantity(), orderId, CurrentActor.name())
+                : null;
             jdbc.update("""
                 INSERT INTO order_lines(
                     id, order_id, product_id, product_no_snapshot, product_name_snapshot,
-                    unit_snapshot, quantity, unit_price, line_total
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    unit_snapshot, quantity, unit_price, line_total,
+                    unit_cost_snapshot, cogs_amount, inventory_cost_value
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 UUID.randomUUID(),
                 orderId,
@@ -157,24 +164,11 @@ public class OrderService {
                 line.product().unit(),
                 line.quantity(),
                 line.unitPrice(),
-                line.lineTotal()
+                line.lineTotal(),
+                cost == null ? null : cost.unitCost(),
+                cost == null ? null : cost.cogsAmount(),
+                cost == null ? null : cost.inventoryCostValue()
             );
-            if (line.product().stockTracked()) {
-                int stockUpdated = jdbc.update("""
-                    UPDATE inventory_balances
-                    SET quantity_on_hand = quantity_on_hand - ?, updated_at = now()
-                    WHERE product_id = ? AND quantity_on_hand >= ?
-                    """, line.quantity(), line.product().id(), line.quantity());
-                if (stockUpdated == 0) {
-                    throw PosException.conflict("INSUFFICIENT_STOCK", "A stock-tracked product does not have sufficient available quantity.");
-                }
-                jdbc.update("""
-                    INSERT INTO inventory_movements(
-                        id, product_id, movement_type, quantity_delta, reference_type,
-                        reference_id, reason, created_by
-                    ) VALUES (?, ?, 'SALE', ?, 'ORDER', ?, 'Order accepted', ?)
-                    """, UUID.randomUUID(), line.product().id(), line.quantity().negate(), orderId, CurrentActor.name());
-            }
         }
 
         for (PaymentRequest payment : requestedPayments) {
@@ -356,29 +350,26 @@ public class OrderService {
 
         if ("NEW".equals(current.preparationStatus())) {
             List<StockReturn> stockReturns = jdbc.query("""
-                SELECT product_id, SUM(-quantity_delta) AS quantity
-                FROM inventory_movements
-                WHERE reference_type = 'ORDER' AND reference_id = ? AND movement_type = 'SALE'
-                GROUP BY product_id
+                SELECT ol.product_id, SUM(ol.quantity) AS quantity,
+                       CASE WHEN COUNT(*) FILTER (WHERE ol.inventory_cost_value IS NULL) = 0
+                            THEN SUM(ol.inventory_cost_value) ELSE NULL END AS cost_value
+                FROM order_lines ol
+                JOIN products p ON p.id = ol.product_id
+                WHERE ol.order_id = ? AND p.stock_tracked = TRUE
+                GROUP BY ol.product_id
                 """,
                 (rs, row) -> new StockReturn(
                     rs.getObject("product_id", UUID.class),
-                    rs.getBigDecimal("quantity")
+                    rs.getBigDecimal("quantity"),
+                    rs.getBigDecimal("cost_value")
                 ),
                 orderId
             );
             for (StockReturn stockReturn : stockReturns) {
-                int changed = jdbc.update(
-                    "UPDATE inventory_balances SET quantity_on_hand = quantity_on_hand + ?, updated_at = now() WHERE product_id = ?",
-                    stockReturn.quantity(), stockReturn.productId()
+                valuation.restoreCancelled(
+                    stockReturn.productId(), stockReturn.quantity(), stockReturn.costValue(),
+                    orderId, reason.trim(), CurrentActor.name()
                 );
-                if (changed == 0) throw PosException.conflict("INVENTORY_BALANCE_MISSING", "Cannot release stock for the cancelled order.");
-                jdbc.update("""
-                    INSERT INTO inventory_movements(
-                        id, product_id, movement_type, quantity_delta, reference_type,
-                        reference_id, reason, created_by
-                    ) VALUES (?, ?, 'CANCEL_RETURN', ?, 'ORDER', ?, ?, ?)
-                    """, UUID.randomUUID(), stockReturn.productId(), stockReturn.quantity(), orderId, reason.trim(), CurrentActor.name());
             }
         }
         jdbc.update(
@@ -848,7 +839,7 @@ public class OrderService {
     ) {}
     private record IdempotencyRow(String requestHash, UUID orderId) {}
     private record ProductForSale(UUID id, long productNumber, String name, String unit, PricingMode pricingMode, BigDecimal price, boolean stockTracked) {}
-    private record StockReturn(UUID productId, BigDecimal quantity) {}
+    private record StockReturn(UUID productId, BigDecimal quantity, BigDecimal costValue) {}
     private record PreparedLine(ProductForSale product, BigDecimal quantity, BigDecimal unitPrice, BigDecimal lineTotal) {}
     private record OrderHeader(
         UUID id, long orderNumber, String customerName, OrderType orderType,

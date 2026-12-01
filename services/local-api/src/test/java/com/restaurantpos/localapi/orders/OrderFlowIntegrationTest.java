@@ -14,6 +14,9 @@ import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
 import com.restaurantpos.localapi.inventory.InventoryDtos.*;
 import com.restaurantpos.localapi.inventory.InventoryService;
 import com.restaurantpos.localapi.orders.OrderDtos.*;
+import com.restaurantpos.localapi.purchases.PurchaseDtos.CreatePurchaseRequest;
+import com.restaurantpos.localapi.purchases.PurchaseDtos.PurchaseLineRequest;
+import com.restaurantpos.localapi.purchases.PurchaseService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +33,7 @@ class OrderFlowIntegrationTest {
     @Autowired private OrderService orders;
     @Autowired private CashShiftService cashShifts;
     @Autowired private InventoryService inventory;
+    @Autowired private PurchaseService purchases;
     @Autowired private JdbcTemplate jdbc;
 
     @Test
@@ -266,7 +270,7 @@ class OrderFlowIntegrationTest {
             new BigDecimal("5.00"), true
         ));
         inventory.recordMovement(new RecordMovementRequest(
-            product.id(), MovementType.RECEIPT, new BigDecimal("5.000"), "Opening stock", "Owner"
+            product.id(), MovementType.RECEIPT, new BigDecimal("5.000"), "Opening stock", "Owner", new BigDecimal("2.00")
         ));
 
         OrderView order = orders.createOrder("stock-sale-" + UUID.randomUUID(), new CreateOrderRequest(
@@ -279,6 +283,9 @@ class OrderFlowIntegrationTest {
         assertEquals(PaymentStatus.PAID, order.paymentStatus());
         assertEquals(new BigDecimal("110.00"), cashShifts.active().expectedCash());
         assertEquals(new BigDecimal("3.000"), inventory.listBalances("Tracked product", false, 10).get(0).quantityOnHand());
+        assertEquals(new BigDecimal("2.000000"), inventory.listBalances("Tracked product", false, 10).get(0).averageUnitCost());
+        assertEquals(new BigDecimal("6.0000"), inventory.listBalances("Tracked product", false, 10).get(0).inventoryValue());
+        assertEquals(new BigDecimal("4.00"), jdbc.queryForObject("SELECT cogs_amount FROM order_lines WHERE order_id = ?", BigDecimal.class, order.id()));
 
         OrderView refunded = orders.refundOrder(order.id(), "Customer return", "Owner");
         assertEquals(PaymentStatus.REFUNDED, refunded.paymentStatus());
@@ -288,6 +295,52 @@ class OrderFlowIntegrationTest {
         assertEquals(PreparationStatus.CANCELLED, cancelled.preparationStatus());
         assertEquals(PaymentStatus.REFUNDED, cancelled.paymentStatus());
         assertEquals(new BigDecimal("5.000"), inventory.listBalances("Tracked product", false, 10).get(0).quantityOnHand());
+        assertEquals(new BigDecimal("10.0000"), inventory.listBalances("Tracked product", false, 10).get(0).inventoryValue());
+    }
+
+    @Test
+    void weightedAverageCostIncludesPurchaseDiscountAndIsRestoredOnCancellation() {
+        var category = catalog.createCategory(new CreateCategoryRequest("Valuation-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Valued item", "piece", PricingMode.FIXED,
+            new BigDecimal("12.00"), true
+        ));
+
+        purchases.create("valuation-purchase-one-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), new BigDecimal("2.000"), new BigDecimal("10.00"))),
+            new BigDecimal("2.00"), BigDecimal.ZERO, null, "ILS", "Owner", java.time.OffsetDateTime.now()
+        ));
+        purchases.create("valuation-purchase-two-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), new BigDecimal("2.000"), new BigDecimal("4.00"))),
+            BigDecimal.ZERO, BigDecimal.ZERO, null, "ILS", "Owner", java.time.OffsetDateTime.now()
+        ));
+
+        var afterPurchases = inventory.listBalances("Valued item", false, 10).get(0);
+        assertEquals(new BigDecimal("4.000"), afterPurchases.quantityOnHand());
+        assertEquals(new BigDecimal("6.500000"), afterPurchases.averageUnitCost());
+        assertEquals(new BigDecimal("26.0000"), afterPurchases.inventoryValue());
+
+        OrderView order = orders.createOrder("valuation-sale-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Valuation customer", OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS", List.of()
+        ));
+
+        assertEquals(new BigDecimal("6.500000"),
+            jdbc.queryForObject("SELECT unit_cost_snapshot FROM order_lines WHERE order_id = ?", BigDecimal.class, order.id()));
+        assertEquals(new BigDecimal("6.50"),
+            jdbc.queryForObject("SELECT cogs_amount FROM order_lines WHERE order_id = ?", BigDecimal.class, order.id()));
+        var afterSale = inventory.listBalances("Valued item", false, 10).get(0);
+        assertEquals(new BigDecimal("3.000"), afterSale.quantityOnHand());
+        assertEquals(new BigDecimal("19.5000"), afterSale.inventoryValue());
+
+        orders.cancelOrder(order.id(), "Pre-preparation cancellation");
+        var afterCancellation = inventory.listBalances("Valued item", false, 10).get(0);
+        assertEquals(new BigDecimal("4.000"), afterCancellation.quantityOnHand());
+        assertEquals(new BigDecimal("26.0000"), afterCancellation.inventoryValue());
+        assertEquals(new BigDecimal("6.500000"), afterCancellation.averageUnitCost());
     }
 
     @Test

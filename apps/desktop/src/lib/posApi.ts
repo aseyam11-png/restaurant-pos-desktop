@@ -108,6 +108,22 @@ export interface PaymentMethodSummary {
   refundedAmount: number;
 }
 
+export interface ProfitSummary {
+  from: string;
+  to: string;
+  asOf: string;
+  soldLines: number;
+  uncostedSalesLines: number;
+  salesCostComplete: boolean;
+  salesAfterDiscountBeforeTax: number;
+  costOfGoodsSold: number | null;
+  grossProfitBeforeRefunds: number | null;
+  grossMarginPercent: number | null;
+  inventoryValuationComplete: boolean;
+  unvaluedStockItems: number;
+  inventoryValue: number | null;
+}
+
 export interface CashShiftReportRow {
   id: string;
   shiftNumber: number;
@@ -170,6 +186,9 @@ export interface InventoryBalance {
   quantityOnHand: number;
   minimumQuantity: number;
   lowStock: boolean;
+  averageUnitCost: number | null;
+  inventoryValue: number | null;
+  costValued: boolean;
 }
 
 export interface DiningTable {
@@ -531,6 +550,8 @@ export const posApi = {
     }),
   inventory: (lowStockOnly = false) =>
     apiRequest<InventoryBalance[]>("GET", `/api/v1/inventory/balances?lowStockOnly=${lowStockOnly}`),
+  revalueInventory: (body: { productId: string; expectedQuantity: number; totalInventoryValue: number; reason: string }) =>
+    apiRequest<InventoryBalance>("POST", "/api/v1/inventory/valuation", body),
   diningZones: () => apiRequest<Array<{ id: string; name: string; sortOrder: number; active: boolean }>>("GET", "/api/v1/dining/zones"),
   createDiningZone: (name: string) => apiRequest<unknown>("POST", "/api/v1/dining/zones", { name, sortOrder: 0 }),
   createDiningTable: (body: { zoneId: string; tableNumber: number; label: string; seats: number }) =>
@@ -550,6 +571,13 @@ export const posApi = {
     if (to) params.set("to", to);
     if (asOf) params.set("asOf", asOf);
     return apiRequest<SalesSummary>("GET", `/api/v1/reports/sales/summary?${params.toString()}`);
+  },
+  profitSummary: (from?: string, to?: string, asOf?: string) => {
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    if (asOf) params.set("asOf", asOf);
+    return apiRequest<ProfitSummary>("GET", `/api/v1/reports/sales/profit?${params.toString()}`);
   },
   paymentMethods: (from?: string, to?: string, asOf?: string) => {
     const params = new URLSearchParams();

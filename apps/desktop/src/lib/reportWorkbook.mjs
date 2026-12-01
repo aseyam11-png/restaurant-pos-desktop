@@ -10,6 +10,7 @@ export function buildReportWorkbook({
   summary,
   currency,
   paymentMethods,
+  profit,
   products,
   purchases,
   suppliers,
@@ -35,7 +36,26 @@ export function buildReportWorkbook({
     ["عدد المشتريات المدرجة", purchases.length, "عملية"],
     ["عدد المصروفات المدرجة", expenses.length, "عملية"],
     ["عدد الورديات المدرجة", shifts.length, "وردية"],
+    ["المبيعات بعد الخصم وقبل الضريبة", profit.salesAfterDiscountBeforeTax, currency],
+    ["تكلفة البضاعة المباعة", profit.salesCostComplete ? profit.costOfGoodsSold : "غير مكتملة", currency],
+    ["الربح الإجمالي قبل الاستردادات", profit.grossProfitBeforeRefunds ?? "غير متاح", currency],
+    ["أسطر بيع بلا تكلفة", profit.uncostedSalesLines, "سطر"],
+    ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
+    ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
   ], [34, 24, 16]);
+
+  appendSheet(workbook, "الربحية", [
+    ["المؤشر", "القيمة", "الوحدة"],
+    ["المبيعات بعد الخصم وقبل الضريبة", profit.salesAfterDiscountBeforeTax, currency],
+    ["تكلفة البضاعة المباعة", profit.salesCostComplete ? profit.costOfGoodsSold : "غير مكتملة", currency],
+    ["الربح الإجمالي قبل الاستردادات", profit.grossProfitBeforeRefunds ?? "غير متاح", currency],
+    ["هامش الربح الإجمالي", profit.grossMarginPercent ?? "غير متاح", "%"],
+    ["اكتمال تكلفة المبيعات", profit.salesCostComplete ? "مكتملة" : "غير مكتملة", ""],
+    ["أسطر بيع بلا تكلفة", profit.uncostedSalesLines, "سطر"],
+    ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
+    ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
+    ["وقت اللقطة", profit.asOf, ""],
+  ], [36, 24, 16]);
 
   appendSheet(workbook, "المدفوعات", [
     ["طريقة الدفع", "عدد الدفعات", "مؤكد", "بانتظار التأكيد", "مسترد", "العملة"],

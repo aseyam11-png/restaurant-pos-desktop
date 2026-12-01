@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.UUID;
 
 import com.restaurantpos.localapi.api.PosException;
+import com.restaurantpos.localapi.auth.AuthDtos.BootstrapRequest;
+import com.restaurantpos.localapi.auth.AuthService;
+import com.restaurantpos.localapi.auth.CurrentActor;
 import com.restaurantpos.localapi.cash.CashShiftDtos.*;
 import com.restaurantpos.localapi.cash.CashShiftService;
 import com.restaurantpos.localapi.catalog.CatalogDtos.*;
@@ -33,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties = "pos.security.local-token=integration-test-token")
 @Transactional
 class OperationsIntegrationTest {
+    @Autowired private AuthService auth;
     @Autowired private CashShiftService cashShifts;
     @Autowired private CatalogService catalog;
     @Autowired private InventoryService inventory;
@@ -77,7 +81,7 @@ class OperationsIntegrationTest {
         ));
 
         inventory.recordMovement(new RecordMovementRequest(
-            product.id(), MovementType.RECEIPT, new BigDecimal("3.500"), "Opening receipt", "Owner"
+            product.id(), MovementType.RECEIPT, new BigDecimal("3.500"), "Opening receipt", "Owner", new BigDecimal("2.00")
         ));
         inventory.recordMovement(new RecordMovementRequest(
             product.id(), MovementType.WASTE, new BigDecimal("-1.000"), "Damaged goods", "Manager"
@@ -95,6 +99,52 @@ class OperationsIntegrationTest {
             .filter(row -> row.productId().equals(product.id()))
             .findFirst().orElseThrow();
         assertEquals(new BigDecimal("2.500"), unchanged.quantityOnHand());
+    }
+
+    @Test
+    void openingStockValuationIsAuditedAndRejectsStaleQuantity() {
+        var category = catalog.createCategory(new CreateCategoryRequest("Revalue-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Opening stock item", "piece", PricingMode.FIXED,
+            new BigDecimal("15.00"), true
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            product.id(), MovementType.RECEIPT, new BigDecimal("4.000"),
+            "Opening count", "Owner", new BigDecimal("2.00")
+        ));
+
+        var owner = auth.bootstrap(new BootstrapRequest(
+            "revalue_owner_" + UUID.randomUUID().toString().substring(0, 8),
+            "Inventory Owner",
+            "A-Strong-Password-2026"
+        ));
+        CurrentActor.set(auth.authenticate(owner.accessToken()));
+        try {
+            var valued = inventory.revalueStock(new RevalueStockRequest(
+                product.id(), new BigDecimal("4.000"), new BigDecimal("30.00"),
+                "Opening stocktake valuation"
+            ));
+            assertEquals(new BigDecimal("7.500000"), valued.averageUnitCost());
+            assertEquals(new BigDecimal("30.00"), valued.inventoryValue());
+
+            assertThrows(PosException.class, () -> inventory.revalueStock(new RevalueStockRequest(
+                product.id(), new BigDecimal("3.000"), new BigDecimal("20.00"),
+                "Stale quantity valuation"
+            )));
+        } finally {
+            CurrentActor.clear();
+        }
+
+        Long events = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM inventory_valuation_events WHERE product_id = ?",
+            Long.class, product.id()
+        );
+        assertEquals(1L, events);
+        Long audits = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM audit_events WHERE aggregate_id = ? AND event_type = 'INVENTORY_VALUATION_RECORDED'",
+            Long.class, product.id()
+        );
+        assertEquals(1L, audits);
     }
 
     @Test
@@ -136,6 +186,32 @@ class OperationsIntegrationTest {
             first.id()
         );
         assertEquals(1L, movements);
+    }
+
+    @Test
+    void purchaseDiscountAllocationNeverExceedsTheInvoiceDiscount() {
+        var category = catalog.createCategory(new CreateCategoryRequest("Discount-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Discount allocation item", "piece", PricingMode.FIXED,
+            new BigDecimal("3.00"), true
+        ));
+        List<PurchaseLineRequest> lines = java.util.stream.IntStream.range(0, 6)
+            .mapToObj(i -> new PurchaseLineRequest(product.id(), BigDecimal.ONE, new BigDecimal("1.00")))
+            .toList();
+        PurchaseView purchase = purchases.create("discount-purchase-" + UUID.randomUUID(),
+            new CreatePurchaseRequest(
+                null, lines, new BigDecimal("0.04"), BigDecimal.ZERO, null, "ILS", "Owner",
+                OffsetDateTime.now()
+            )
+        );
+
+        assertEquals(new BigDecimal("5.96"), purchase.total());
+        assertEquals(new BigDecimal("0.04"), jdbc.queryForObject(
+            "SELECT SUM(discount_allocated) FROM purchase_lines WHERE purchase_id = ?",
+            BigDecimal.class, purchase.id()
+        ));
+        assertEquals(new BigDecimal("5.9600"), inventory.listBalances("Discount allocation item", false, 10)
+            .get(0).inventoryValue());
     }
 
     @Test

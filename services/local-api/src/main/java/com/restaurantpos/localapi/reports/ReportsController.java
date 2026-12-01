@@ -1,6 +1,7 @@
 package com.restaurantpos.localapi.reports;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -100,6 +101,79 @@ public class ReportsController {
             payments.refunded(),
             totals.orderValue().subtract(payments.refunded()),
             range.timeZone()
+        );
+    }
+
+    @GetMapping("/sales/profit")
+    public ProfitSummary profitSummary(
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(required = false) OffsetDateTime asOf
+    ) {
+        DateRange range = dateRange(from, to);
+        OffsetDateTime snapshotAt = asOf == null ? OffsetDateTime.now() : asOf;
+        ProfitTotals totals = jdbc.query(
+            """
+            SELECT
+              COUNT(*) AS sold_lines,
+              COUNT(*) FILTER (WHERE ol.cogs_amount IS NULL) AS uncosted_lines,
+              COALESCE(SUM(
+                ol.line_total - CASE
+                  WHEN o.subtotal > 0 THEN (o.discount_amount * ol.line_total / o.subtotal)
+                  ELSE 0
+                END
+              ), 0) AS sales_after_discount,
+              COALESCE(SUM(ol.cogs_amount), 0) AS cogs_amount
+            FROM order_lines ol
+            JOIN orders o ON o.id = ol.order_id
+            WHERE o.created_at >= ? AND o.created_at < ?
+              AND o.created_at <= ?
+              AND o.preparation_status <> 'CANCELLED'
+            """,
+            rs -> rs.next() ? new ProfitTotals(
+                rs.getLong("sold_lines"),
+                rs.getLong("uncosted_lines"),
+                rs.getBigDecimal("sales_after_discount"),
+                rs.getBigDecimal("cogs_amount")
+            ) : new ProfitTotals(0, 0, BigDecimal.ZERO, BigDecimal.ZERO),
+            range.startAt(), range.endAt(), snapshotAt
+        );
+
+        InventoryTotals inventory = jdbc.query(
+            """
+            SELECT
+              COUNT(*) FILTER (WHERE b.quantity_on_hand > 0 AND b.inventory_value IS NULL) AS unvalued_stock_items,
+              COALESCE(SUM(b.inventory_value), 0) AS inventory_value
+            FROM inventory_balances b
+            JOIN products p ON p.id = b.product_id
+            WHERE p.stock_tracked = TRUE
+            """,
+            rs -> rs.next() ? new InventoryTotals(
+                rs.getLong("unvalued_stock_items"),
+                rs.getBigDecimal("inventory_value")
+            ) : new InventoryTotals(0, BigDecimal.ZERO)
+        );
+
+        boolean salesCostComplete = totals.uncostedLines() == 0;
+        BigDecimal grossProfit = salesCostComplete
+            ? totals.salesAfterDiscount().subtract(totals.cogsAmount()).setScale(2, RoundingMode.HALF_UP)
+            : null;
+        BigDecimal margin = grossProfit == null || totals.salesAfterDiscount().signum() == 0
+            ? null
+            : grossProfit.multiply(new BigDecimal("100"))
+                .divide(totals.salesAfterDiscount(), 2, RoundingMode.HALF_UP);
+
+        return new ProfitSummary(
+            range.start(), range.end(), snapshotAt,
+            totals.soldLines(), totals.uncostedLines(), salesCostComplete,
+            totals.salesAfterDiscount().setScale(2, RoundingMode.HALF_UP),
+            salesCostComplete ? totals.cogsAmount().setScale(2, RoundingMode.HALF_UP) : null,
+            grossProfit, margin,
+            inventory.unvaluedStockItems() == 0,
+            inventory.unvaluedStockItems(),
+            inventory.unvaluedStockItems() == 0
+                ? inventory.inventoryValue().setScale(2, RoundingMode.HALF_UP)
+                : null
         );
     }
 
@@ -264,6 +338,25 @@ public class ReportsController {
             safeOffset
         );
     }
+
+    public record ProfitSummary(
+        LocalDate from,
+        LocalDate to,
+        OffsetDateTime asOf,
+        long soldLines,
+        long uncostedSalesLines,
+        boolean salesCostComplete,
+        BigDecimal salesAfterDiscountBeforeTax,
+        BigDecimal costOfGoodsSold,
+        BigDecimal grossProfitBeforeRefunds,
+        BigDecimal grossMarginPercent,
+        boolean inventoryValuationComplete,
+        long unvaluedStockItems,
+        BigDecimal inventoryValue
+    ) {}
+
+    private record ProfitTotals(long soldLines, long uncostedLines, BigDecimal salesAfterDiscount, BigDecimal cogsAmount) {}
+    private record InventoryTotals(long unvaluedStockItems, BigDecimal inventoryValue) {}
 
     private static int safeOffset(int requested) {
         return Math.max(0, Math.min(requested, 1_000_000));
