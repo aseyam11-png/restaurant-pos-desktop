@@ -608,11 +608,12 @@ async fn pos_api_request(
     };
 
     if !status.is_success() {
+        let code = value.get("code").and_then(Value::as_str).unwrap_or("LOCAL_API_ERROR");
         let detail = value.get("detail")
             .or_else(|| value.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("The local API rejected the request.");
-        return Err(format!("HTTP {}: {}", status.as_u16(), detail));
+        return Err(format!("HTTP {} [{}]: {}", status.as_u16(), code, detail));
     }
     Ok(value)
 }

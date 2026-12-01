@@ -248,8 +248,18 @@ export default function App() {
       setPage("cashier");
       setToast("انتهت الجلسة أو لم تعد صالحة. سجّل الدخول مرة أخرى.");
     };
+    const onLicenseRequired = () => {
+      setLicenseBlocked(true);
+      setStoreSettings(null);
+      setSettingsError("");
+      setSettingsLoading(false);
+    };
     window.addEventListener("pos:unauthorized", onUnauthorized);
-    return () => window.removeEventListener("pos:unauthorized", onUnauthorized);
+    window.addEventListener("pos:license-required", onLicenseRequired);
+    return () => {
+      window.removeEventListener("pos:unauthorized", onUnauthorized);
+      window.removeEventListener("pos:license-required", onLicenseRequired);
+    };
   }, []);
 
   const refreshStoreSettings = async () => {
@@ -377,6 +387,8 @@ export default function App() {
         <LicensePage
           enabled
           onValid={() => {
+            setSettingsLoading(true);
+            setSettingsError("");
             setLicenseBlocked(false);
             setLicenseRevision((value) => value + 1);
             setPage("cashier");
@@ -434,7 +446,7 @@ export default function App() {
       case "settings":
         return <StoreSettingsPage enabled={enabled} settings={storeSettings} onSaved={setStoreSettings} />;
       case "license":
-        return <LicensePage enabled={enabled} onValid={() => { setLicenseBlocked(false); setLicenseRevision((value) => value + 1); }} />;
+        return <LicensePage enabled={enabled} onValid={() => { setSettingsLoading(true); setSettingsError(""); setLicenseBlocked(false); setLicenseRevision((value) => value + 1); }} />;
       default:
         return <CashierPage enabled={enabled} currency={storeSettings.currency} taxRatePercent={storeSettings.taxRatePercent} />;
     }

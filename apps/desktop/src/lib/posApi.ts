@@ -522,6 +522,9 @@ export async function apiRequest<T>(
       activeSessionToken = null;
       if (typeof window !== "undefined") window.dispatchEvent(new Event("pos:unauthorized"));
     }
+    if (activeSessionToken && message.includes("LICENSE_REQUIRED")) {
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("pos:license-required"));
+    }
     throw error;
   }
 }
