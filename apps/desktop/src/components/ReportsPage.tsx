@@ -210,7 +210,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <div className="report-pagination">
             <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.purchases === 0} onClick={() => void refresh({ ...offsets, purchases: Math.max(0, offsets.purchases - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.purchases + 1}–{offsets.purchases + purchases.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || purchases.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, purchases: offsets.purchases + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || purchases.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, purchases: offsets.purchases + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
 
           <div className="panel-subheading"><h3>المصروفات</h3><span>السجلات {offsets.expenses + 1}–{offsets.expenses + expenses.length} في الصفحة</span></div>
@@ -229,7 +229,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <div className="report-pagination">
             <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.expenses === 0} onClick={() => void refresh({ ...offsets, expenses: Math.max(0, offsets.expenses - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.expenses + 1}–{offsets.expenses + expenses.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || expenses.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, expenses: offsets.expenses + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || expenses.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, expenses: offsets.expenses + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
 
           <div className="panel-subheading"><h3>الورديات والصندوق</h3><span>السجلات {offsets.shifts + 1}–{offsets.shifts + shifts.length} في الصفحة</span></div>
@@ -245,7 +245,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <div className="report-pagination">
             <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.shifts === 0} onClick={() => void refresh({ ...offsets, shifts: Math.max(0, offsets.shifts - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.shifts + 1}–{offsets.shifts + shifts.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || shifts.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, shifts: offsets.shifts + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || shifts.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, shifts: offsets.shifts + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
           <div className="report-note">
             المنطقة الزمنية التي يستخدمها endpoint الحالي: {summary.reportingTimeZone}. لا يعرض هذا التقرير صافي الربح؛ لا توجد بعد تسوية محاسبية كاملة لتكاليف البضاعة والمصروفات والمخزون. كذلك لا تساوِ بين قيمة الطلبات والتحصيل الفعلي.
@@ -270,7 +270,7 @@ export function ReportsPage({ enabled, currency }: Props) {
           <div className="report-pagination">
             <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || offsets.products === 0} onClick={() => void refresh({ ...offsets, products: Math.max(0, offsets.products - REPORT_PAGE_SIZE) })}>السابق</button>
             <span>صفحة السجلات {offsets.products + 1}–{offsets.products + products.length}</span>
-            <button type="button" className="secondary-action" disabled={!enabled || busy || products.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, products: offsets.products + REPORT_PAGE_SIZE })}>التالي</button>
+            <button type="button" className="secondary-action" disabled={!enabled || busy || exporting || products.length < REPORT_PAGE_SIZE} onClick={() => void refresh({ ...offsets, products: offsets.products + REPORT_PAGE_SIZE })}>التالي</button>
           </div>
         </>
       )}
