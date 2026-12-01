@@ -256,6 +256,16 @@ export function ReportsPage({ enabled, currency }: Props) {
               <span>{profit?.uncostedSalesLines ? profit.uncostedSalesLines + " سطر بيع بلا تكلفة" : "تكلفة كل أسطر البيع معروفة"}</span>
             </article>
             <article>
+              <small>تكلفة الأصناف المعادة للمخزون</small>
+              <strong>{profit ? money(profit.restockedReturnCost, currency) : "—"}</strong>
+              <span>قيمة تكلفة الأصناف التي أعيدت صالحة للبيع</span>
+            </article>
+            <article>
+              <small>صافي COGS بعد المرتجعات</small>
+              <strong>{profit?.netCostOfGoodsSold !== null && profit?.netCostOfGoodsSold !== undefined ? money(profit.netCostOfGoodsSold, currency) : "غير مكتمل"}</strong>
+              <span>تكلفة البيع بعد عكس تكلفة الأصناف المعادة للمخزون</span>
+            </article>
+            <article>
               <small>الربح الإجمالي قبل الاستردادات</small>
               <strong>{profit?.grossProfitBeforeRefunds !== null && profit?.grossProfitBeforeRefunds !== undefined ? money(profit.grossProfitBeforeRefunds, currency) : "غير متاح"}</strong>
               <span>{profit?.grossMarginPercent === null || profit?.grossMarginPercent === undefined ? "هامش الربح غير مكتمل" : profit.grossMarginPercent.toFixed(2) + "% هامش إجمالي"}</span>
@@ -263,7 +273,12 @@ export function ReportsPage({ enabled, currency }: Props) {
             <article>
               <small>المبيعات المستردة قبل الضريبة</small>
               <strong>{profit ? money(profit.refundedSalesBeforeTax, currency) : "—"}</strong>
-              <span>مستخرجة من سجل الاستردادات بنسبة قيمة المبيعات إلى الإجمالي</span>
+              <span>قيمة المبيعات المرتجعة حسب سجل المرتجع الكامل أو عكس الدفعات قبل التسليم</span>
+            </article>
+            <article>
+              <small>الضريبة المعكوسة</small>
+              <strong>{profit ? money(profit.refundedTax, currency) : "—"}</strong>
+              <span>ضريبة الفواتير المرتجعة أو الدفعات المعكوسة</span>
             </article>
             <article>
               <small>الهالك والاستهلاك المخزني</small>
@@ -388,7 +403,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         </>
       )}
       <div className="report-export-note">
-        النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة. تُحجب إذا كانت تكلفة المبيعات أو خسائر المخزون غير مكتملة. لا تشمل مصروفات لم تُسجل ولا تمثل صافي ربح محاسبي أو ضريبي. الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. PDF يفتح نافذة الطباعة بخطوط النظام واتجاه عربي RTL؛ اختر «حفظ كملف PDF». حد PDF هو 10,000 سجل لكل قائمة، وExcel حتى 50,000.
+        النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS بعد عكس تكلفة الأصناف التي أُعيدت للمخزون، والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة. تُحجب إذا كانت تكلفة المبيعات أو خسائر المخزون غير مكتملة. لا تشمل مصروفات لم تُسجل ولا تمثل صافي ربح محاسبي أو ضريبي. الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. PDF يفتح نافذة الطباعة بخطوط النظام واتجاه عربي RTL؛ اختر «حفظ كملف PDF». حد PDF هو 10,000 سجل لكل قائمة، وExcel حتى 50,000.
       </div>
     </section>
   );

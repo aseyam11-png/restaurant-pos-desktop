@@ -21,6 +21,10 @@ import com.restaurantpos.localapi.inventory.InventoryDtos.RecordMovementRequest;
 import com.restaurantpos.localapi.inventory.InventoryService;
 import com.restaurantpos.localapi.orders.OrderDtos;
 import com.restaurantpos.localapi.orders.OrderService;
+import com.restaurantpos.localapi.orders.SalesReturnService;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.CreateSalesReturnRequest;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.ReturnDisposition;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.SalesReturnLineRequest;
 import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.CreatePurchaseRequest;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.PurchaseLineRequest;
@@ -47,6 +51,7 @@ class ReportsIntegrationTest {
     @Autowired private CatalogService catalog;
     @Autowired private CashShiftService cashShifts;
     @Autowired private OrderService orders;
+    @Autowired private SalesReturnService salesReturns;
     @Autowired private PurchaseService purchases;
     @Autowired private InventoryService inventory;
     @Autowired private ExpenseService expenses;
@@ -154,7 +159,15 @@ class ReportsIntegrationTest {
             "ILS",
             List.of(new OrderDtos.PaymentRequest(PaymentMethod.CASH, new BigDecimal("20.00"), null))
         ));
-        orders.refundOrder(order.id(), "Integration report refund", "Profit test");
+        orders.changePreparationStatus(order.id(), OrderDtos.PreparationStatus.DELIVERED);
+        salesReturns.returnAndRefund(
+            order.id(),
+            "profit-sales-return-" + UUID.randomUUID(),
+            new CreateSalesReturnRequest(
+                "Integration report customer return",
+                List.of(new SalesReturnLineRequest(order.lines().get(0).id(), ReturnDisposition.RESTOCK))
+            )
+        );
 
         inventory.recordMovement(new RecordMovementRequest(
             product.id(),
@@ -183,14 +196,17 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$.salesCostComplete").value(true))
             .andExpect(jsonPath("$.salesAfterDiscountBeforeTax").value(20.0))
             .andExpect(jsonPath("$.costOfGoodsSold").value(10.0))
+            .andExpect(jsonPath("$.restockedReturnCost").value(10.0))
+            .andExpect(jsonPath("$.netCostOfGoodsSold").value(0.0))
             .andExpect(jsonPath("$.refundedSalesBeforeTax").value(20.0))
+            .andExpect(jsonPath("$.refundedTax").value(0.0))
             .andExpect(jsonPath("$.netSalesAfterRefundsBeforeTax").value(0.0))
-            .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(-10.0))
+            .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(0.0))
             .andExpect(jsonPath("$.inventoryLossCostComplete").value(true))
             .andExpect(jsonPath("$.inventoryLossValue").value(5.0))
-            .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(-15.0))
+            .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(-5.0))
             .andExpect(jsonPath("$.recordedOperatingExpenses").value(2.0))
-            .andExpect(jsonPath("$.operatingResultBeforeTax").value(-17.0));
+            .andExpect(jsonPath("$.operatingResultBeforeTax").value(-7.0));
     }
 
     @Test

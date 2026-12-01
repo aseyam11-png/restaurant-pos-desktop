@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.UUID;
 
 import com.restaurantpos.localapi.orders.OrderDtos.*;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.CreateSalesReturnRequest;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.SalesReturnResult;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.SalesReturnView;
 
 import jakarta.validation.Valid;
 
@@ -15,9 +18,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1")
 public class OrderController {
     private final OrderService service;
+    private final SalesReturnService salesReturns;
 
-    public OrderController(OrderService service) {
+    public OrderController(OrderService service, SalesReturnService salesReturns) {
         this.service = service;
+        this.salesReturns = salesReturns;
     }
 
     @PostMapping("/orders")
@@ -55,6 +60,20 @@ public class OrderController {
         @RequestBody PreparationStatus nextStatus
     ) {
         return service.changePreparationStatus(id, nextStatus);
+    }
+
+    @GetMapping("/orders/{id}/return")
+    public SalesReturnView getSalesReturn(@PathVariable UUID id) {
+        return salesReturns.findByOrder(id);
+    }
+
+    @PostMapping("/orders/{id}/return")
+    public SalesReturnResult returnAndRefund(
+        @PathVariable UUID id,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @Valid @RequestBody CreateSalesReturnRequest request
+    ) {
+        return salesReturns.returnAndRefund(id, idempotencyKey, request);
     }
 
     @PostMapping("/orders/{id}/refund")

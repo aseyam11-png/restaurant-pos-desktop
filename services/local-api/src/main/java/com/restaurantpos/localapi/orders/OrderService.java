@@ -152,9 +152,9 @@ public class OrderService {
             jdbc.update("""
                 INSERT INTO order_lines(
                     id, order_id, product_id, product_no_snapshot, product_name_snapshot,
-                    unit_snapshot, quantity, unit_price, line_total,
+                    unit_snapshot, quantity, unit_price, line_total, stock_tracked_snapshot, stock_tracking_snapshot_known,
                     unit_cost_snapshot, cogs_amount, inventory_cost_value
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 UUID.randomUUID(),
                 orderId,
@@ -165,6 +165,8 @@ public class OrderService {
                 line.quantity(),
                 line.unitPrice(),
                 line.lineTotal(),
+                line.product().stockTracked(),
+                true,
                 cost == null ? null : cost.unitCost(),
                 cost == null ? null : cost.cogsAmount(),
                 cost == null ? null : cost.inventoryCostValue()
@@ -272,7 +274,7 @@ public class OrderService {
         List<OrderLineView> lines = jdbc.query(
             """
             SELECT id, product_id, product_no_snapshot, product_name_snapshot, unit_snapshot,
-                   quantity, unit_price, line_total
+                   quantity, unit_price, line_total, stock_tracked_snapshot, stock_tracking_snapshot_known
             FROM order_lines WHERE order_id = ? ORDER BY id
             """,
             (rs, row) -> new OrderLineView(
@@ -283,7 +285,9 @@ public class OrderService {
                 rs.getString("unit_snapshot"),
                 rs.getBigDecimal("quantity"),
                 rs.getBigDecimal("unit_price"),
-                rs.getBigDecimal("line_total")
+                rs.getBigDecimal("line_total"),
+                rs.getBoolean("stock_tracked_snapshot"),
+                rs.getBoolean("stock_tracking_snapshot_known")
             ),
             orderId
         );
@@ -356,7 +360,11 @@ public class OrderService {
                         THEN SUM(ol.inventory_cost_value) ELSE NULL END AS cost_value
             FROM order_lines ol
             JOIN products p ON p.id = ol.product_id
-            WHERE ol.order_id = ? AND p.stock_tracked = TRUE
+            WHERE ol.order_id = ?
+              AND (
+                (ol.stock_tracking_snapshot_known = TRUE AND ol.stock_tracked_snapshot = TRUE)
+                OR (ol.stock_tracking_snapshot_known = FALSE AND p.stock_tracked = TRUE)
+              )
             GROUP BY ol.product_id
             """,
             (rs, row) -> new StockReturn(
@@ -405,13 +413,28 @@ public class OrderService {
 
     @Transactional
     public OrderView refundOrder(UUID orderId, String reason, String refundedBy) {
+        return refundOrderInternal(orderId, reason, false);
+    }
+
+    @Transactional
+    public OrderView refundOrderForSalesReturn(UUID orderId, String reason) {
+        return refundOrderInternal(orderId, reason, true);
+    }
+
+    private OrderView refundOrderInternal(UUID orderId, String reason, boolean fullSalesReturn) {
         String actor = CurrentActor.name();
         RefundOrderHeader order = jdbc.query(
-            "SELECT payment_status FROM orders WHERE id = ? FOR UPDATE",
-            rs -> rs.next() ? new RefundOrderHeader(rs.getString(1)) : null,
+            "SELECT payment_status, preparation_status FROM orders WHERE id = ? FOR UPDATE",
+            rs -> rs.next() ? new RefundOrderHeader(rs.getString("payment_status"), rs.getString("preparation_status")) : null,
             orderId
         );
         if (order == null) throw PosException.notFound("Order was not found.");
+        if (("READY".equals(order.preparationStatus()) || "DELIVERED".equals(order.preparationStatus())) && !fullSalesReturn) {
+            throw PosException.conflict(
+                "ORDER_REQUIRES_SALES_RETURN",
+                "An order ready for handoff or already delivered must use the full sales-return workflow."
+            );
+        }
 
         List<RefundablePayment> refundable = jdbc.query(
             "SELECT id, amount, currency, method FROM payments WHERE order_id = ? AND status = 'CONFIRMED' FOR UPDATE",
@@ -430,7 +453,9 @@ public class OrderService {
                 orderId
             );
             if (previousRefunds != null && previousRefunds > 0) return getOrder(orderId);
-            throw PosException.conflict("NO_CONFIRMED_PAYMENT", "There are no confirmed payments to refund.");
+            if (!fullSalesReturn) {
+                throw PosException.conflict("NO_CONFIRMED_PAYMENT", "There are no confirmed payments to refund.");
+            }
         }
 
         UUID refundShiftId = refundable.stream().anyMatch(p -> "CASH".equals(p.method()))
@@ -473,6 +498,7 @@ public class OrderService {
             VALUES (?, 'ORDER', ?, 'ORDER_REFUNDED', CAST(? AS jsonb))
             """, UUID.randomUUID(), orderId, payload);
         return getOrder(orderId);
+    
     }
 
     @Transactional
@@ -483,6 +509,17 @@ public class OrderService {
             orderId
         );
         if (current == null) throw PosException.notFound("Order was not found.");
+        String paymentStatus = jdbc.query(
+            "SELECT payment_status FROM orders WHERE id = ?",
+            rs -> rs.next() ? rs.getString(1) : null,
+            orderId
+        );
+        if ("REFUNDED".equals(paymentStatus)) {
+            throw PosException.conflict(
+                "REFUNDED_ORDER_CANNOT_PROGRESS",
+                "A refunded order must be cancelled or retained as a recorded sales return; it cannot continue preparation."
+            );
+        }
         if (nextStatus == PreparationStatus.CANCELLED) {
             throw PosException.badRequest("USE_CANCEL_ENDPOINT", "Use the audited cancellation endpoint to cancel an order.");
         }
@@ -848,7 +885,7 @@ public class OrderService {
         BigDecimal total, String currency, OffsetDateTime createdAt
     ) {}
     private record OrderHeaderForUpdate(String preparationStatus, String paymentStatus) {}
-    private record RefundOrderHeader(String paymentStatus) {}
+    private record RefundOrderHeader(String paymentStatus, String preparationStatus) {}
     private record RefundablePayment(UUID id, BigDecimal amount, String currency, String method) {}
     private record PaymentStatusRow(BigDecimal total, String status, String preparationStatus) {}
     private record PaymentTotals(BigDecimal confirmed, BigDecimal pending) {}

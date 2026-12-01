@@ -14,6 +14,10 @@ import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
 import com.restaurantpos.localapi.inventory.InventoryDtos.*;
 import com.restaurantpos.localapi.inventory.InventoryService;
 import com.restaurantpos.localapi.orders.OrderDtos.*;
+import com.restaurantpos.localapi.orders.SalesReturnService;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.CreateSalesReturnRequest;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.ReturnDisposition;
+import com.restaurantpos.localapi.orders.SalesReturnDtos.SalesReturnLineRequest;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.CreatePurchaseRequest;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.PurchaseLineRequest;
 import com.restaurantpos.localapi.purchases.PurchaseService;
@@ -31,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class OrderFlowIntegrationTest {
     @Autowired private CatalogService catalog;
     @Autowired private OrderService orders;
+    @Autowired private SalesReturnService salesReturns;
     @Autowired private CashShiftService cashShifts;
     @Autowired private InventoryService inventory;
     @Autowired private PurchaseService purchases;
@@ -316,7 +321,7 @@ class OrderFlowIntegrationTest {
         ));
 
         assertEquals(PaymentStatus.PAID, order.paymentStatus());
-        assertEquals(new BigDecimal("110.00"), cashShifts.active().expectedCash());
+        assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
         assertEquals(new BigDecimal("3.000"), inventory.listBalances("Tracked product", false, 10).get(0).quantityOnHand());
         assertEquals(new BigDecimal("2.000000"), inventory.listBalances("Tracked product", false, 10).get(0).averageUnitCost());
         assertEquals(new BigDecimal("6.0000"), inventory.listBalances("Tracked product", false, 10).get(0).inventoryValue());
@@ -331,6 +336,103 @@ class OrderFlowIntegrationTest {
         assertEquals(PaymentStatus.REFUNDED, cancelled.paymentStatus());
         assertEquals(new BigDecimal("5.000"), inventory.listBalances("Tracked product", false, 10).get(0).quantityOnHand());
         assertEquals(new BigDecimal("10.0000"), inventory.listBalances("Tracked product", false, 10).get(0).inventoryValue());
+    }
+
+    @Test
+    void fullSalesReturnRestocksOnlySaleableLinesAndIsIdempotent() {
+        cashShifts.open(new OpenShiftRequest(new BigDecimal("100.00"), "Owner"));
+        var category = catalog.createCategory(new CreateCategoryRequest("SalesReturn-" + UUID.randomUUID(), 0));
+        var saleable = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Returned saleable item", "piece", PricingMode.FIXED,
+            new BigDecimal("10.00"), true
+        ));
+        var damaged = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Returned damaged item", "piece", PricingMode.FIXED,
+            new BigDecimal("20.00"), true
+        ));
+        var untracked = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Returned untracked item", "piece", PricingMode.FIXED,
+            new BigDecimal("5.00"), false
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            saleable.id(), MovementType.RECEIPT, new BigDecimal("5.000"),
+            "Opening stock", "Owner", new BigDecimal("2.00")
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            damaged.id(), MovementType.RECEIPT, new BigDecimal("5.000"),
+            "Opening stock", "Owner", new BigDecimal("3.00")
+        ));
+
+        OrderView order = orders.createOrder("sales-return-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Return customer", OrderType.TAKEAWAY,
+            List.of(
+                new OrderLineRequest(saleable.id(), BigDecimal.ONE, null),
+                new OrderLineRequest(damaged.id(), BigDecimal.ONE, null),
+                new OrderLineRequest(untracked.id(), BigDecimal.ONE, null)
+            ),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS",
+            List.of(new PaymentRequest(PaymentMethod.CASH, new BigDecimal("10.00"), null))
+        ));
+        orders.changePreparationStatus(order.id(), PreparationStatus.DELIVERED);
+
+        UUID saleableLineId = order.lines().stream()
+            .filter(line -> line.productId().equals(saleable.id()))
+            .findFirst().orElseThrow().id();
+        UUID damagedLineId = order.lines().stream()
+            .filter(line -> line.productId().equals(damaged.id()))
+            .findFirst().orElseThrow().id();
+        UUID untrackedLineId = order.lines().stream()
+            .filter(line -> line.productId().equals(untracked.id()))
+            .findFirst().orElseThrow().id();
+        String key = "full-sales-return-" + UUID.randomUUID();
+        CreateSalesReturnRequest request = new CreateSalesReturnRequest(
+            "Customer returned the complete order",
+            List.of(
+                new SalesReturnLineRequest(saleableLineId, ReturnDisposition.RESTOCK),
+                new SalesReturnLineRequest(damagedLineId, ReturnDisposition.WRITE_OFF),
+                new SalesReturnLineRequest(untrackedLineId, ReturnDisposition.NOT_TRACKED)
+            )
+        );
+
+        var returned = salesReturns.returnAndRefund(order.id(), key, request);
+        assertEquals(PaymentStatus.REFUNDED, returned.order().paymentStatus());
+        assertEquals(3, returned.salesReturn().lines().size());
+        assertEquals(new BigDecimal("35.00"), returned.salesReturn().salesReversedBeforeTax());
+        assertEquals(ReturnDisposition.NOT_TRACKED, returned.salesReturn().lines().stream()
+            .filter(line -> line.orderLineId().equals(untrackedLineId)).findFirst().orElseThrow().disposition());
+        assertEquals(new BigDecimal("110.00"), cashShifts.active().expectedCash());
+        assertThrows(PosException.class, () -> orders.refundOrder(order.id(), "Bypass sales return", "Owner"));
+
+        var saleableBalance = inventory.listBalances("Returned saleable item", false, 10).get(0);
+        assertEquals(new BigDecimal("5.000"), saleableBalance.quantityOnHand());
+        assertEquals(new BigDecimal("10.0000"), saleableBalance.inventoryValue());
+        assertEquals(new BigDecimal("2.000000"), saleableBalance.averageUnitCost());
+
+        var damagedBalance = inventory.listBalances("Returned damaged item", false, 10).get(0);
+        assertEquals(new BigDecimal("4.000"), damagedBalance.quantityOnHand());
+        assertEquals(new BigDecimal("12.0000"), damagedBalance.inventoryValue());
+
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM payment_refunds WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM sales_returns WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM inventory_movements WHERE reference_type = 'SALES_RETURN' AND reference_id = ?",
+            Long.class, returned.salesReturn().id()
+        ));
+        assertEquals(new BigDecimal("2.0000"), jdbc.queryForObject(
+            "SELECT SUM(inventory_cost_value) FROM sales_return_lines WHERE return_id = ? AND disposition = 'RESTOCK'",
+            BigDecimal.class, returned.salesReturn().id()
+        ));
+
+        var replay = salesReturns.returnAndRefund(order.id(), key, request);
+        assertEquals(returned.salesReturn().id(), replay.salesReturn().id());
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM payment_refunds WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
     }
 
     @Test

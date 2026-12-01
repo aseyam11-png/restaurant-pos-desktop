@@ -62,6 +62,41 @@ export interface OrderPaymentView {
   confirmedAt?: string | null;
 }
 
+export type ReturnDisposition = "RESTOCK" | "WRITE_OFF" | "NOT_TRACKED";
+
+export interface SalesReturnLineRequest {
+  orderLineId: string;
+  disposition: ReturnDisposition;
+}
+
+export interface SalesReturnLineView {
+  orderLineId: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  stockTracked: boolean;
+  disposition: ReturnDisposition;
+  inventoryCostValue: number | null;
+}
+
+export interface SalesReturnView {
+  id: string;
+  returnNumber: number;
+  orderId: string;
+  reason: string;
+  salesReversedBeforeTax: number;
+  taxReversed: number;
+  createdBy: string;
+  createdAt: string;
+  lines: SalesReturnLineView[];
+}
+
+export interface SalesReturnResult {
+  salesReturn: SalesReturnView;
+  order: OrderView;
+}
+
 export interface OrderView {
   id: string;
   orderNumber: number;
@@ -84,6 +119,8 @@ export interface OrderView {
     quantity: number;
     unitPrice: number;
     lineTotal: number;
+    stockTracked: boolean;
+    stockTrackingSnapshotKnown: boolean;
   }>;
   payments: OrderPaymentView[];
 }
@@ -117,9 +154,12 @@ export interface ProfitSummary {
   salesCostComplete: boolean;
   salesAfterDiscountBeforeTax: number;
   costOfGoodsSold: number | null;
+  restockedReturnCost: number;
+  netCostOfGoodsSold: number | null;
   grossProfitBeforeRefunds: number | null;
   grossMarginPercent: number | null;
   refundedSalesBeforeTax: number;
+  refundedTax: number;
   netSalesAfterRefundsBeforeTax: number;
   grossProfitAfterRefundsBeforeTax: number | null;
   inventoryLossCostComplete: boolean;
@@ -538,6 +578,10 @@ export const posApi = {
     apiRequest<OrderView>("PATCH", `/api/v1/orders/${encodeURIComponent(id)}/preparation`, status),
   refundOrder: (id: string, reason: string, refundedBy: string) =>
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/refund`, { reason, refundedBy }),
+  salesReturn: (id: string) =>
+    apiRequest<SalesReturnView | null>("GET", `/api/v1/orders/${encodeURIComponent(id)}/return`),
+  returnAndRefund: (id: string, reason: string, lines: SalesReturnLineRequest[], key: string) =>
+    apiRequest<SalesReturnResult>("POST", `/api/v1/orders/${encodeURIComponent(id)}/return`, { reason, lines }, key),
   addPayment: (orderId: string, request: PaymentLine, key: string) =>
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(orderId)}/payments`, request, key),
   confirmPayment: (orderId: string, paymentId: string, confirmedBy: string) =>

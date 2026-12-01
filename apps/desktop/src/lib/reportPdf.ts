@@ -68,8 +68,11 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
     ["المبالغ المستردة المسجلة", money(summary.refundedAmount, currency)],
     ["المبيعات بعد الخصم وقبل الضريبة", money(profit.salesAfterDiscountBeforeTax, currency)],
     ["المبالغ المستردة قبل الضريبة", money(profit.refundedSalesBeforeTax, currency)],
+    ["الضريبة المعكوسة", money(profit.refundedTax, currency)],
     ["صافي المبيعات بعد الاسترداد وقبل الضريبة", money(profit.netSalesAfterRefundsBeforeTax, currency)],
-    ["تكلفة البضاعة المباعة", profit.salesCostComplete ? money(profit.costOfGoodsSold, currency) : "غير مكتملة"],
+    ["تكلفة البضاعة المباعة قبل المرتجعات المخزنية", profit.salesCostComplete ? money(profit.costOfGoodsSold, currency) : "غير مكتملة"],
+    ["تكلفة الأصناف المعادة للمخزون", money(profit.restockedReturnCost, currency)],
+    ["صافي تكلفة البضاعة بعد المرتجعات", profit.salesCostComplete ? money(profit.netCostOfGoodsSold, currency) : "غير مكتملة"],
     ["الربح الإجمالي بعد الاستردادات", money(profit.grossProfitAfterRefundsBeforeTax, currency)],
     ["الهالك والاستهلاك وتسويات المخزون", profit.inventoryLossCostComplete ? money(profit.inventoryLossValue, currency) : "غير مكتملة"],
     ["النتيجة بعد خسائر المخزون", money(profit.profitAfterInventoryLossesBeforeTax, currency)],
@@ -171,7 +174,7 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
 </header>
 <h2>الملخص المالي</h2>
 <div class="totals">${totals.map(([label, value]) => '<div class="metric"><span>' + escapeHtml(label) + '</span><strong>' + escapeHtml(value) + '</strong></div>').join("")}</div>
-<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>${escapeHtml(valuationWarning)}<br>النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة فقط. تُحجب عند نقص تكلفة المبيعات أو خسائر المخزون. لا تشمل مصروفات غير مسجلة ولا تمثل صافي الربح المحاسبي أو الضريبي.</div>
+<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>${escapeHtml(valuationWarning)}<br>النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS بعد عكس تكلفة الأصناف المعادة للمخزون والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة فقط. تُحجب عند نقص تكلفة المبيعات أو خسائر المخزون. لا تشمل مصروفات غير مسجلة ولا تمثل صافي الربح المحاسبي أو الضريبي.</div>
 <h2>التحصيل حسب طريقة الدفع</h2>
 ${table(["طريقة الدفع","عدد الدفعات","المؤكد","المعلّق","المسترد"], paymentRows)}
 <h2>مبيعات المنتجات</h2>

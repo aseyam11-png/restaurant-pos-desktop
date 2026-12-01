@@ -177,6 +177,49 @@ public class InventoryValuationService {
         );
     }
 
+    @Transactional
+    public void restoreCustomerReturn(
+        UUID productId,
+        BigDecimal quantity,
+        BigDecimal originalInventoryCost,
+        UUID salesReturnId,
+        String reason,
+        String actor
+    ) {
+        if (quantity == null || quantity.signum() <= 0 || originalInventoryCost == null || originalInventoryCost.signum() < 0) {
+            throw PosException.badRequest(
+                "INVALID_RETURN_VALUATION",
+                "A returned stock line must have a positive quantity and a known original inventory cost."
+            );
+        }
+
+        Balance balance = lockBalance(productId);
+        if (balance.quantity().signum() > 0 && (balance.inventoryValue() == null || balance.averageUnitCost() == null)) {
+            throw PosException.conflict(
+                "INVENTORY_REVALUATION_REQUIRED",
+                "The remaining stock has no reliable valuation. Complete a stocktake before restocking a customer return."
+            );
+        }
+
+        BigDecimal priorValue = balance.inventoryValue() == null ? ZERO_VALUE : balance.inventoryValue();
+        BigDecimal newQuantity = balance.quantity().add(quantity).setScale(3, RoundingMode.UNNECESSARY);
+        BigDecimal restoredValue = originalInventoryCost.setScale(4, RoundingMode.UNNECESSARY);
+        BigDecimal newValue = priorValue.add(restoredValue).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal newAverage = newValue.divide(newQuantity, 6, RoundingMode.HALF_UP);
+        BigDecimal unitCost = restoredValue.divide(quantity, 6, RoundingMode.HALF_UP);
+
+        jdbc.update("""
+            UPDATE inventory_balances
+            SET quantity_on_hand = ?, inventory_value = ?, average_unit_cost = ?, updated_at = now()
+            WHERE product_id = ?
+            """, newQuantity, newValue, newAverage, productId);
+
+        recordMovement(
+            productId, "RETURN_RESTOCK", quantity, unitCost, restoredValue,
+            "SALES_RETURN", salesReturnId, reason, actor
+        );
+    }
+
     private Balance lockBalance(UUID productId) {
         Balance balance = jdbc.query("""
             SELECT quantity_on_hand, average_unit_cost, inventory_value

@@ -8,6 +8,9 @@ import {
   type PaymentMethod,
   type PreparationStatus,
   type PrintJobView,
+  type ReturnDisposition,
+  type SalesReturnLineRequest,
+  type SalesReturnView,
 } from "../lib/posApi";
 
 type Props = {
@@ -75,6 +78,15 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   const [search, setSearch] = useState("");
   const [cancelReason, setCancelReason] = useState("");
   const [refundReason, setRefundReason] = useState("");
+  const [returnReason, setReturnReason] = useState("");
+  const [returnDispositions, setReturnDispositions] = useState<Record<string, ReturnDisposition>>({});
+  const [salesReturn, setSalesReturn] = useState<SalesReturnView | null>(null);
+  const [pendingReturn, setPendingReturn] = useState<{
+    key: string;
+    orderId: string;
+    reason: string;
+    lines: SalesReturnLineRequest[];
+  } | null>(null);
   const [newPaymentMethod, setNewPaymentMethod] = useState<PaymentMethod>("CASH");
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
   const [newPaymentSenderPhone, setNewPaymentSenderPhone] = useState("");
@@ -142,6 +154,23 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
     return () => { active = false; };
   }, [enabled]);
 
+  useEffect(() => {
+    if (!enabled || !selectedId) {
+      setSalesReturn(null);
+      return;
+    }
+    let active = true;
+    setSalesReturn(null);
+    posApi.salesReturn(selectedId)
+      .then((value) => {
+        if (active) setSalesReturn(value);
+      })
+      .catch((error) => {
+        if (active) setNotice({ kind: "error", message: "تعذر قراءة سجل المرتجع: " + errorMessage(error) });
+      });
+    return () => { active = false; };
+  }, [enabled, selectedId]);
+
   const updateSelected = (updated: OrderView) => {
     setOrders((current) => current.map((order) => order.id === updated.id ? updated : order));
     setSelectedId(updated.id);
@@ -202,6 +231,65 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
       });
     } catch (error) {
       setNotice({ kind: "error", message: "تعذر الاسترداد: " + errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitReturn = async () => {
+    if (!selectedOrder) return;
+    let command = pendingReturn;
+    if (!command) {
+      if (!returnReason.trim()) {
+        setNotice({ kind: "error", message: "أدخل سبب المرتجع أولاً." });
+        return;
+      }
+      const lines: SalesReturnLineRequest[] = selectedOrder.lines
+        .map((line) => ({
+          orderLineId: line.id,
+          disposition: line.stockTracked
+            ? (returnDispositions[line.id] || "RESTOCK")
+            : "NOT_TRACKED",
+        }));
+      command = {
+        key: crypto.randomUUID(),
+        orderId: selectedOrder.id,
+        reason: returnReason.trim(),
+        lines,
+      };
+    }
+    if (command.orderId !== selectedOrder.id) {
+      setNotice({ kind: "error", message: "هناك مرتجع سابق لم تُحسم نتيجته. أعد المحاولة على الطلب نفسه أولاً." });
+      return;
+    }
+    if (!window.confirm(
+      "هذا مرتجع كامل للطلب: سيُعاد تسجيل كل الأصناف المخزنية، ويُعكس كل مبلغ مؤكد مدفوع. الأصناف غير الصالحة للبيع ستبقى تكلفة على المنشأة. رد المحفظة أو البطاقة يجب تنفيذه خارج النظام والتحقق منه. هل تريد المتابعة؟"
+    )) return;
+
+    setPendingReturn(command);
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await posApi.returnAndRefund(
+        command.orderId,
+        command.reason,
+        command.lines,
+        command.key,
+      );
+      updateSelected(result.order);
+      setSalesReturn(result.salesReturn);
+      setPendingReturn(null);
+      setReturnReason("");
+      setNotice({
+        kind: "warning",
+        message: "سُجل المرتجع رقم #" + result.salesReturn.returnNumber +
+          " وأُعيدت الأصناف المحددة إلى المخزون. عكس الدفعات النقدية سُجل في الوردية؛ أي رد لمحفظة أو بطاقة يتطلب التنفيذ والتحقق خارج النظام.",
+      });
+    } catch (error) {
+      setNotice({
+        kind: "error",
+        message: "تعذر حسم نتيجة المرتجع. أعد المحاولة بالمفتاح نفسه؛ لا تبدأ مرتجعاً جديداً. " + errorMessage(error),
+      });
     } finally {
       setBusy(false);
     }
@@ -310,6 +398,11 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   const remainingBalance = selectedOrder
     ? Math.max(0, Math.round((selectedOrder.total - activePaymentTotal) * 100) / 100)
     : 0;
+  const canReturn = Boolean(selectedOrder)
+    && ["READY", "DELIVERED"].includes(selectedOrder!.preparationStatus)
+    && selectedOrder!.paymentStatus !== "REFUNDED"
+    && selectedOrder!.lines.every((line) => line.stockTrackingSnapshotKnown)
+    && !salesReturn;
   const canCancel = Boolean(selectedOrder)
     && selectedOrder!.preparationStatus !== "CANCELLED"
     && selectedOrder!.preparationStatus !== "DELIVERED"
@@ -342,7 +435,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 type="button"
                 className={"order-list-item " + (selectedId === order.id ? "selected" : "")}
                 onClick={() => setSelectedId(order.id)}
-                disabled={busy || Boolean(pendingPayment)}
+                disabled={busy || Boolean(pendingPayment) || Boolean(pendingReturn)}
               >
                 <span className="order-list-top">
                   <strong>#{order.orderNumber} · {order.customerName}</strong>
@@ -459,9 +552,66 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 {canManage && pendingPayments.length > 0 && (
                   <p className="form-hint">تأكيد المحفظة أو البطاقة يعني التحقق من الاستلام الفعلي خارج النظام. لا تضغط التأكيد اعتمادًا على إدخال العميل فقط.</p>
                 )}
-                {canManage && confirmedPayments.length > 0 && selectedOrder.paymentStatus !== "REFUNDED" && (
+                {canManage && canReturn && (
+                  <div className="order-reason-action sales-return-panel">
+                    <h3>مرتجع كامل بعد التسليم</h3>
+                    <p className="form-hint">
+                      هذا مرتجع كامل للفواتير الجاهزة أو المسلّمة. يعكس النظام قيمة المبيعات والضريبة كاملة، ويرد المبالغ التي تم تحصيلها فقط. اختر حالة كل صنف مخزني؛ لا يوجد مرتجع جزئي في هذا المسار.
+                    </p>
+                    {selectedOrder.lines.map((line) => (
+                      <div key={line.id} className="return-line-choice">
+                        <span>{line.productName} · {line.quantity} {line.unit}</span>
+                        {line.stockTracked ? (
+                          <select
+                            value={returnDispositions[line.id] || "RESTOCK"}
+                            onChange={(event) => setReturnDispositions((current) => ({
+                              ...current,
+                              [line.id]: event.target.value as ReturnDisposition,
+                            }))}
+                            disabled={busy || Boolean(pendingReturn)}
+                          >
+                            <option value="RESTOCK">صالح للبيع — إعادة للمخزون</option>
+                            <option value="WRITE_OFF">تالف — لا يعاد للمخزون</option>
+                          </select>
+                        ) : (
+                          <span className="form-hint">غير متابع مخزونياً</span>
+                        )}
+                      </div>
+                    ))}
+                    <label>سبب المرتجع
+                      <input
+                        value={pendingReturn?.orderId === selectedOrder.id ? pendingReturn.reason : returnReason}
+                        onChange={(event) => setReturnReason(event.target.value)}
+                        maxLength={240}
+                        placeholder="سبب واضح يُحفظ في سجل التدقيق"
+                        disabled={busy || Boolean(pendingReturn)}
+                      />
+                    </label>
+                    <button className="danger-action" type="button" onClick={() => void submitReturn()} disabled={busy}>
+                      {busy ? "جارٍ تسجيل المرتجع…" : pendingReturn?.orderId === selectedOrder.id ? "إعادة محاولة المرتجع نفسه" : "تسجيل المرتجع وعكس الدفعات"}
+                    </button>
+                    {pendingReturn?.orderId === selectedOrder.id && (
+                      <p className="form-hint">تُستخدم هوية العملية نفسها عند إعادة المحاولة لمنع تكرار إعادة المخزون أو عكس الدفعات.</p>
+                    )}
+                  </div>
+                )}
+                {salesReturn?.orderId === selectedOrder.id && (
+                  <div className="inline-notice warning">
+                    <strong>مرتجع مسجل #{salesReturn.returnNumber}</strong>
+                    <span> · {new Date(salesReturn.createdAt).toLocaleString("ar-PS")}</span>
+                    <p>قيمة المبيعات المعكوسة قبل الضريبة: {money(salesReturn.salesReversedBeforeTax, selectedOrder.currency)}</p>
+                    <p>الضريبة المعكوسة: {money(salesReturn.taxReversed, selectedOrder.currency)}</p>
+                    {salesReturn.lines.map((line) => (
+                      <p key={line.orderLineId}>
+                        {line.productName}: {line.disposition === "RESTOCK" ? "أُعيد للمخزون" : line.disposition === "WRITE_OFF" ? "تالف/غير صالح" : "غير متابع مخزونياً"} — {line.quantity} {line.unit}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {canManage && confirmedPayments.length > 0 && selectedOrder.paymentStatus !== "REFUNDED"
+                  && !["READY", "DELIVERED"].includes(selectedOrder.preparationStatus) && (
                   <div className="order-reason-action">
-                    <label>سبب الاسترداد الكامل
+                    <label>سبب عكس الدفعات
                       <input value={refundReason} onChange={(event) => setRefundReason(event.target.value)} maxLength={240} placeholder="سبب واضح يُحفظ في سجل التدقيق" disabled={busy} />
                     </label>
                     <p className="form-hint">هذا الإجراء يسجل عكس الدفعات داخل النظام فقط. رد المحفظة أو البطاقة يتم خارج البرنامج، ويجب التحقق منه قبل التأكيد.</p>
@@ -476,8 +626,18 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                     <button className="danger-action" type="button" onClick={() => void cancel()} disabled={busy || !cancelReason.trim()}>إلغاء الطلب</button>
                   </div>
                 )}
-                {selectedOrder.preparationStatus === "DELIVERED" && (
-                  <p className="form-hint">الطلب المسلّم لا يمكن إلغاؤه. يمكن تنفيذ الاسترداد الكامل للدفعات المؤكدة وفق سجل التدقيق.</p>
+                {selectedOrder.preparationStatus === "DELIVERED" && !salesReturn && (
+                  <p className="form-hint">الطلب المسلّم لا يمكن إلغاؤه أو عكس دفعاته منفردة. استخدم مسار المرتجع الكامل لتسجيل حالة الأصناف وعكس قيمة الفاتورة.</p>
+                )}
+                {["READY", "DELIVERED"].includes(selectedOrder.preparationStatus)
+                  && selectedOrder.lines.some((line) => !line.stockTrackingSnapshotKnown)
+                  && !salesReturn && (
+                    <p className="form-hint">
+                      لا يمكن تسجيل المرتجع تلقائياً لأن سجل هذه الفاتورة لا يحتوي لقطة موثوقة لحالة متابعة المخزون وقت البيع. يلزم إجراء مطابقة مخزون تاريخية قبل إعادة أي صنف.
+                    </p>
+                  )}
+                {selectedOrder.paymentStatus === "REFUNDED" && selectedOrder.preparationStatus !== "CANCELLED" && (
+                  <p className="form-hint">تم عكس الدفعات قبل التسليم. يجب إلغاء الطلب الآن لإرجاع أصنافه المخزنية إلى الرصيد؛ لا يمكن استكمال تحضيره.</p>
                 )}
                 {!canManage && <p className="form-hint">إجراءات تأكيد الدفعات والاسترداد والإلغاء متاحة للمدير أو المالك فقط.</p>}
               </div>

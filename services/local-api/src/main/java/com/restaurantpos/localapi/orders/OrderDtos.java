@@ -94,7 +94,9 @@ public final class OrderDtos {
         String unit,
         BigDecimal quantity,
         BigDecimal unitPrice,
-        BigDecimal lineTotal
+        BigDecimal lineTotal,
+        boolean stockTracked,
+        boolean stockTrackingSnapshotKnown
     ) {}
 
     public record PaymentView(
