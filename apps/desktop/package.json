@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
-    "test:report-export": "node scripts/verify-report-workbook.mjs"
+    "test:report-export": "node scripts/verify-report-workbook.mjs",
+    "test:report-pdf": "node scripts/verify-report-pdf.mjs"
   },
   "dependencies": {
     "react": "^19.2.0",

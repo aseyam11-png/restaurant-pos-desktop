@@ -41,5 +41,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Verify XLSX report workbook round-trip and formula-safe text
         run: npm run test:report-export
+      - name: Verify Arabic PDF report HTML and text escaping
+        run: npm run test:report-pdf
       - name: Build
         run: npm run build
