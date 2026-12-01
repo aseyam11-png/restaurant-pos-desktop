@@ -1,0 +1,212 @@
+name: Local API CI
+
+on:
+  push:
+    branches: [main, "phase-0/**"]
+    paths:
+      - "services/local-api/**"
+      - "scripts/database/**"
+      - ".github/workflows/local-api-ci.yml"
+  pull_request:
+    paths:
+      - "services/local-api/**"
+      - "scripts/database/**"
+      - ".github/workflows/local-api-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-api-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-admin-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      POS_BIND_ADDRESS: 127.0.0.1
+      POS_LOCAL_API_PORT: 17890
+      POS_DB_URL: jdbc:postgresql://127.0.0.1:5432/restaurant_pos
+      POS_DB_USERNAME: restaurant_pos_runtime
+      POS_DB_PASSWORD: ci-runtime-password
+      POS_RUNTIME_DB_USERNAME: restaurant_pos_runtime
+      POS_FLYWAY_USER: restaurant_pos_migrator
+      POS_FLYWAY_PASSWORD: ci-migrator-password
+      POS_LOCAL_TOKEN: ci-only-local-token-value-not-for-production
+      POS_CURRENCY: ILS
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install PostgreSQL client utilities
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Validate POS PostgreSQL bootstrap shell syntax
+        run: bash -n scripts/database/bootstrap-postgres.sh
+      - name: Validate POS PostgreSQL PowerShell bootstrap syntax
+        shell: pwsh
+        run: |
+          $null = [scriptblock]::Create((Get-Content -Raw "scripts/database/bootstrap-postgres.ps1"))
+      - name: Exercise PostgreSQL role bootstrap and legacy ownership migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=ci-postgres-admin-password
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
+          CREATE ROLE restaurant_pos WITH LOGIN PASSWORD 'ci-legacy-password';
+          CREATE DATABASE pos_bootstrap_legacy_test OWNER restaurant_pos;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_legacy_test <<'SQL'
+          CREATE TABLE public.legacy_owned_fixture(id integer PRIMARY KEY, value text NOT NULL);
+          ALTER TABLE public.legacy_owned_fixture OWNER TO restaurant_pos;
+          INSERT INTO public.legacy_owned_fixture(id, value) VALUES (1, 'ownership-preserved');
+          SQL
+          unset PGPASSWORD
+          printf '%s\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | POS_DB_NAME=pos_bootstrap_legacy_test bash scripts/database/bootstrap-postgres.sh
+
+          export PGPASSWORD=ci-runtime-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d pos_bootstrap_legacy_test -tAc "SELECT value FROM legacy_owned_fixture WHERE id = 1")" = "ownership-preserved"
+          unset PGPASSWORD
+
+          export PGPASSWORD=ci-postgres-admin-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_legacy_test -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_owned_fixture'")" = "restaurant_pos_migrator"
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "t"
+          unset PGPASSWORD
+
+          # Re-running the bootstrap against the already-migrated legacy database
+          # must preserve its existing business rows and ownership migration.
+          printf '%s\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | POS_DB_NAME=pos_bootstrap_legacy_test bash scripts/database/bootstrap-postgres.sh
+          export PGPASSWORD=ci-runtime-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d pos_bootstrap_legacy_test -tAc "SELECT value FROM legacy_owned_fixture WHERE id = 1")" = "ownership-preserved"
+          unset PGPASSWORD
+
+          export PGPASSWORD=ci-postgres-admin-password
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
+          CREATE ROLE restaurant_pos_retire_fixture WITH LOGIN PASSWORD 'ci-retire-password';
+          CREATE DATABASE pos_bootstrap_retire_test OWNER restaurant_pos_retire_fixture;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_retire_test <<'SQL'
+          CREATE TABLE public.legacy_retire_fixture(id integer PRIMARY KEY);
+          ALTER TABLE public.legacy_retire_fixture OWNER TO restaurant_pos_retire_fixture;
+          SQL
+          unset PGPASSWORD
+          printf '%s\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | POS_DB_NAME=pos_bootstrap_retire_test \
+              POS_LEGACY_DB_USER=restaurant_pos_retire_fixture \
+              POS_DISABLE_LEGACY_ROLE=YES_I_CONFIRMED_NO_OTHER_DEPENDENCIES \
+              bash scripts/database/bootstrap-postgres.sh
+          export PGPASSWORD=ci-postgres-admin-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos_retire_fixture'")" = "f"
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d pos_bootstrap_retire_test -tAc "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'legacy_retire_fixture'")" = "restaurant_pos_migrator"
+          unset PGPASSWORD
+          # The exact installer bootstrap creates the integration database and is
+          # executed twice to verify repeatability before Maven tests use it.
+          for attempt in 1 2; do
+            printf '%s\n' \
+              'postgres' \
+              'ci-postgres-admin-password' \
+              'ci-runtime-password' \
+              'ci-migrator-password' \
+              | POS_DB_NAME=restaurant_pos bash scripts/database/bootstrap-postgres.sh
+          done
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Verify migrations, tests and package
+        env:
+          # Integration tests own and remove isolated fixtures. Run those tests
+          # as the migrator role; the real packaged API smoke below uses runtime.
+          POS_DB_USERNAME: restaurant_pos_migrator
+          POS_DB_PASSWORD: ci-migrator-password
+        run: mvn --batch-mode --no-transfer-progress -f services/local-api/pom.xml verify
+      - name: Verify runtime role has DML access but no DDL access
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "SELECT COUNT(*) FROM flyway_schema_history"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_schema_privilege(current_user, 'public', 'CREATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_database_privilege(current_user, current_database(), 'CREATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.orders', 'INSERT')")" = "t"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'INSERT')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'UPDATE')")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = (SELECT oid FROM pg_roles WHERE rolname = current_user))")" = "f"
+          test "$(PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -tAc "SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname = current_user")" = "f"
+          PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d pos_bootstrap_legacy_test -c "INSERT INTO legacy_owned_fixture(id, value) VALUES (2, 'runtime-dml-ok')"
+          if PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "CREATE TABLE runtime_role_must_not_create(id integer)"; then
+            echo "Runtime role unexpectedly has DDL privileges." >&2
+            exit 1
+          fi
+          if PGPASSWORD=ci-runtime-password psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d restaurant_pos -c "DELETE FROM flyway_schema_history WHERE false"; then
+            echo "Runtime role unexpectedly has DELETE privileges over the migration/audit history." >&2
+            exit 1
+          fi
+      - name: Verify the bundled Java runtime launches the API against PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_path="$RUNNER_TEMP/pos-jre"
+          rm -rf "$runtime_path"
+          "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output "$runtime_path"
+          "$runtime_path/bin/java" -version
+
+          log_file="$RUNNER_TEMP/pos-local-api.log"
+          "$runtime_path/bin/java" -jar services/local-api/target/restaurant-pos-local-api.jar >"$log_file" 2>&1 &
+          api_pid=$!
+          cleanup() {
+            kill "$api_pid" 2>/dev/null || true
+            wait "$api_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:17890/actuator/health >/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" 2>/dev/null; then
+              cat "$log_file"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            cat "$log_file"
+            echo "The API did not become healthy using the bundled Java runtime." >&2
+            exit 1
+          fi
+
+          setup_status="$(curl --silent --show-error --fail \
+            -H "X-POS-Local-Token: $POS_LOCAL_TOKEN" \
+            http://127.0.0.1:17890/api/v1/auth/setup-status)"
+          echo "$setup_status" | grep -q '"initialized"'

@@ -1,0 +1,99 @@
+name: Backup and Restore Drill
+
+on:
+  pull_request:
+    paths:
+      - "scripts/backup/**"
+      - "docs/operations/backup-restore.md"
+      - ".github/workflows/backup-restore-drill.yml"
+  push:
+    branches: ["main", "phase-0/**"]
+    paths:
+      - "scripts/backup/**"
+      - "docs/operations/backup-restore.md"
+      - ".github/workflows/backup-restore-drill.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  encrypted-round-trip:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: restaurant_pos
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-backup-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d restaurant_pos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      POS_DATABASE_URL: postgresql://postgres:ci-backup-password@127.0.0.1:5432/restaurant_pos
+      POS_RESTORE_DATABASE_URL: postgresql://postgres:ci-backup-password@127.0.0.1:5432/restaurant_pos_restore
+      POS_RESTORE_CONFIRM: RESTORE_TO_NEW_EMPTY_DATABASE
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client and GnuPG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-18 gnupg
+          pg_dump --version
+          gpg --version | head -n 1
+      - name: Validate Bash scripts
+        run: |
+          bash -n scripts/backup/backup-postgres.sh
+          bash -n scripts/backup/restore-postgres.sh
+      - name: Seed disposable source database
+        run: |
+          psql "$POS_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE backup_fixture (id integer PRIMARY KEY, value text NOT NULL)"
+          psql "$POS_DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO backup_fixture VALUES (1, 'restore-round-trip-ok')"
+      - name: Create an ephemeral encryption key
+        id: gpg
+        run: |
+          gpg --batch --passphrase '' --quick-generate-key "POS Backup CI <pos-backup-ci@example.invalid>" ed25519 sign 0
+          fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+          test -n "$fingerprint"
+          gpg --batch --passphrase '' --quick-add-key "$fingerprint" cv25519 encr 0
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Create encrypted backup
+        env:
+          POS_BACKUP_DIR: ${{ runner.temp }}/pos-backup
+          POS_BACKUP_GPG_RECIPIENT: ${{ steps.gpg.outputs.fingerprint }}
+        run: scripts/backup/backup-postgres.sh
+      - name: Create empty restore database
+        run: createdb --maintenance-db="$POS_DATABASE_URL" restaurant_pos_restore
+      - name: Restore encrypted archive
+        env:
+          BACKUP_DIRECTORY: ${{ runner.temp }}/pos-backup
+        shell: bash
+        run: |
+          archive="$(find "$BACKUP_DIRECTORY" -maxdepth 1 -type f -name '*.dump.gpg' -print -quit)"
+          test -n "$archive"
+          export POS_BACKUP_FILE="$archive"
+          scripts/backup/restore-postgres.sh
+      - name: Verify restored rows
+        run: |
+          value="$(psql "$POS_RESTORE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT value FROM backup_fixture WHERE id = 1")"
+          test "$value" = "restore-round-trip-ok"
+
+  powershell-syntax:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Windows backup scripts
+        shell: pwsh
+        run: |
+          $files = @('scripts/backup/backup-postgres.ps1', 'scripts/backup/restore-postgres.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          }

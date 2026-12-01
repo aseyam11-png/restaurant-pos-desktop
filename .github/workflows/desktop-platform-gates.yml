@@ -1,0 +1,293 @@
+name: Desktop Platform Gates
+
+on:
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "services/local-api/**"
+      - "scripts/desktop/**"
+      - "scripts/database/**"
+      - "docs/operations/local-database-setup.md"
+      - ".github/workflows/**"
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+    paths:
+      - "apps/desktop/**"
+      - "services/local-api/**"
+      - "scripts/desktop/**"
+      - "scripts/database/**"
+      - "docs/operations/local-database-setup.md"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-platform-gates-${{ github.ref }}
+  # Keep only the newest PR/branch validation; never cancel a tagged commercial release.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  platform-build:
+    name: ${{ matrix.os }} · native bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bundle: deb
+          - os: windows-latest
+            bundle: nsis
+          - os: macos-latest
+            bundle: dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate database installer scripts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            "scripts/database/install-postgres.ps1",
+            "scripts/database/bootstrap-postgres.ps1"
+          )
+          foreach ($path in $paths) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $path),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell syntax validation failed for $path."
+            }
+          }
+      - name: Test PostgreSQL Windows service version selection
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/database/test-postgres-discovery.ps1
+      - name: Validate database installer scripts (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bash -n scripts/database/install-postgres.sh
+          bash -n scripts/database/bootstrap-postgres.sh
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+      - name: Package local API sidecar
+        shell: bash
+        run: |
+          mvn --batch-mode --no-transfer-progress -Dmaven.test.skip=true -f services/local-api/pom.xml package
+          node -e "const fs=require('node:fs');fs.mkdirSync('apps/desktop/resources',{recursive:true});fs.copyFileSync('services/local-api/target/restaurant-pos-local-api.jar','apps/desktop/resources/restaurant-pos-local-api.jar')"
+      - name: Build bundled Java 21 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $runtimePath = Join-Path $PWD "apps/desktop/resources/jre"
+          if (Test-Path $runtimePath) { Remove-Item $runtimePath -Recurse -Force }
+          $jlink = Join-Path $env:JAVA_HOME "bin/jlink.exe"
+          $jmods = Join-Path $env:JAVA_HOME "jmods"
+          & $jlink --module-path $jmods --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output $runtimePath
+          if ($LASTEXITCODE -ne 0) { throw "jlink failed to create the bundled Java runtime." }
+          & (Join-Path $runtimePath "bin/java.exe") -version
+          if ($LASTEXITCODE -ne 0) { throw "The bundled Java runtime could not start." }
+      - name: Build bundled Java 21 runtime (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_path="apps/desktop/resources/jre"
+          rm -rf "$runtime_path"
+          "$JAVA_HOME/bin/jlink" --module-path "$JAVA_HOME/jmods" --add-modules ALL-MODULE-PATH --strip-debug --no-header-files --no-man-pages --output "$runtime_path"
+          "$runtime_path/bin/java" -version
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+      - name: Validate bundled runtime resources
+        run: node scripts/desktop/verify-runtime-resources.mjs
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm install --no-audit --no-fund
+      - name: Verify XLSX report workbook round-trip and formula-safe text
+        working-directory: apps/desktop
+        run: npm run test:report-export
+      - name: Build frontend
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Run native Rust tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Require vendor license verification key for tagged releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          POS_LICENSE_PUBLIC_KEY: ${{ vars.POS_LICENSE_PUBLIC_KEY }}
+        run: |
+          if [ -z "$POS_LICENSE_PUBLIC_KEY" ]; then
+            echo "POS_LICENSE_PUBLIC_KEY repository variable is required for a commercial release."
+            exit 1
+          fi
+      - name: Build native installer
+        working-directory: apps/desktop
+        env:
+          POS_LICENSE_ENFORCE: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+          POS_LICENSE_PUBLIC_KEY: ${{ vars.POS_LICENSE_PUBLIC_KEY }}
+        run: npx tauri build --bundles ${{ matrix.bundle }}
+      - name: Sign Windows installer (tagged releases only)
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            throw "Windows release signing secrets are required for tagged releases."
+          }
+          $certificatePath = Join-Path $env:RUNNER_TEMP "restaurant-pos-signing.pfx"
+          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+          try {
+            $signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+            if ($signTool) {
+              $signToolPath = $signTool.Source
+            } else {
+              $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin"
+              $signToolFile = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | Select-Object -First 1
+              if (-not $signToolFile) { throw "Windows SDK signtool.exe was not found." }
+              $signToolPath = $signToolFile.FullName
+            }
+            $installers = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" -File
+            if (-not $installers) { throw "No NSIS installer was produced." }
+            foreach ($installer in $installers) {
+              & $signToolPath sign /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 /f $certificatePath /p $env:WINDOWS_CERTIFICATE_PASSWORD /d "Restaurant POS" $installer.FullName
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $($installer.Name)." }
+              & $signToolPath verify /pa /all /v $installer.FullName
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed for $($installer.Name)." }
+            }
+          }
+          finally {
+            Remove-Item $certificatePath -Force -ErrorAction SilentlyContinue
+          }
+      - name: Sign and notarize macOS installer (tagged releases only)
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_PRIVATE_KEY: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_CERTIFICATE_BASE64:?Apple certificate secret is required for tagged releases}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Apple certificate password is required}"
+          : "${APPLE_SIGNING_IDENTITY:?Apple Developer ID identity is required}"
+          : "${APPLE_NOTARY_ISSUER_ID:?Apple notary issuer ID is required}"
+          : "${APPLE_NOTARY_KEY_ID:?Apple notary key ID is required}"
+          : "${APPLE_NOTARY_PRIVATE_KEY:?Apple notary private key is required}"
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/restaurant-pos-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 20)"
+          P12_PATH="$RUNNER_TEMP/restaurant-pos-signing.p12"
+          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          SIGNED_DMG="$RUNNER_TEMP/restaurant-pos-signed.dmg"
+          trap 'security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true; rm -f "$P12_PATH" "$NOTARY_KEY_PATH"' EXIT
+
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$P12_PATH"
+          printf '%s' "$APPLE_NOTARY_PRIVATE_KEY" > "$NOTARY_KEY_PATH"
+          chmod 600 "$P12_PATH" "$NOTARY_KEY_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          BUNDLE_DIR="apps/desktop/src-tauri/target/release/bundle"
+          APP_PATH="$(find "$BUNDLE_DIR/macos" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP_PATH"
+          codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          hdiutil create -volname "Restaurant POS" -srcfolder "$APP_PATH" -ov -format UDZO "$SIGNED_DMG"
+          xcrun notarytool submit "$SIGNED_DMG" --key "$NOTARY_KEY_PATH" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" --wait
+          xcrun stapler staple "$SIGNED_DMG"
+          xcrun stapler validate "$SIGNED_DMG"
+          mkdir -p "$BUNDLE_DIR/dmg"
+          DMG_NAME="$(find "$BUNDLE_DIR/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit | xargs -r basename)"
+          test -n "$DMG_NAME"
+          cp "$SIGNED_DMG" "$BUNDLE_DIR/dmg/$DMG_NAME"
+      - name: Sign Linux package (tagged releases only)
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          LINUX_SIGNING_PRIVATE_KEY: ${{ secrets.LINUX_SIGNING_PRIVATE_KEY }}
+          LINUX_SIGNING_KEY_ID: ${{ secrets.LINUX_SIGNING_KEY_ID }}
+          LINUX_SIGNING_KEY_PASSPHRASE: ${{ secrets.LINUX_SIGNING_KEY_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          : "${LINUX_SIGNING_PRIVATE_KEY:?Linux signing key is required for tagged releases}"
+          : "${LINUX_SIGNING_KEY_ID:?Linux signing key ID is required}"
+          : "${LINUX_SIGNING_KEY_PASSPHRASE:?Linux signing key passphrase is required}"
+          printf '%s' "$LINUX_SIGNING_PRIVATE_KEY" | gpg --batch --import
+          packages=(apps/desktop/src-tauri/target/release/bundle/deb/*.deb)
+          if [[ ! -f "${packages[0]}" ]]; then
+            echo "No Debian package was produced." >&2
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            signature="$package.asc"
+            printf '%s' "$LINUX_SIGNING_KEY_PASSPHRASE" |
+              gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --local-user "$LINUX_SIGNING_KEY_ID" --detach-sign --armor --output "$signature" "$package"
+            gpg --verify "$signature" "$package"
+          done
+      - name: Launch native desktop process smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $binary = Join-Path $PWD "apps/desktop/src-tauri/target/release/restaurant-pos.exe"
+          $process = Start-Process -FilePath $binary -PassThru
+          Start-Sleep -Seconds 5
+          if ($process.HasExited) { throw "Restaurant POS exited during native process launch smoke." }
+          Stop-Process -Id $process.Id -Force
+      - name: Launch native desktop process smoke (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ./apps/desktop/src-tauri/target/release/restaurant-pos > /tmp/restaurant-pos-launch.log 2>&1 &
+          app_pid=$!
+          sleep 5
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            cat /tmp/restaurant-pos-launch.log
+            exit 1
+          fi
+          kill "$app_pid"
+          wait "$app_pid" || true
+      - name: Upload signed or unsigned installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-pos-${{ matrix.os }}-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'unsigned' }}
+          path: apps/desktop/src-tauri/target/release/bundle/**
+          if-no-files-found: error
+          retention-days: 14

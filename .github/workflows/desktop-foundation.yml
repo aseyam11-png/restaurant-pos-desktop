@@ -1,0 +1,53 @@
+name: Desktop Foundation CI
+
+on:
+  push:
+    branches: [main, "phase-0/**"]
+    paths:
+      - "apps/desktop/**"
+      - "services/local-api/**"
+      - "scripts/desktop/**"
+      - "scripts/licensing/**"
+      - "docs/release/licensing-and-signing.md"
+      - ".github/workflows/desktop-foundation.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "services/local-api/**"
+      - "scripts/desktop/**"
+      - "scripts/licensing/**"
+      - "docs/release/licensing-and-signing.md"
+      - ".github/workflows/desktop-foundation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-foundation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-build:
+    name: Frontend TypeScript and Vite build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Verify XLSX report workbook round-trip and formula-safe text
+        run: npm run test:report-export
+      - name: Verify Arabic PDF report HTML and text escaping
+        run: npm run test:report-pdf
+      - name: Verify offline license key generation and signing
+        run: bash ../../scripts/licensing/verify-issuer.sh
+      - name: Build
+        run: npm run build
