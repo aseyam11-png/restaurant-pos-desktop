@@ -72,7 +72,10 @@ public class LocalTokenFilter extends OncePerRequestFilter {
             return;
         }
 
+        boolean licenseInstall = "POST".equalsIgnoreCase(request.getMethod())
+            && "/api/v1/license/install".equals(path);
         if (licenseService.enforcementRequired()
+            && !licenseInstall
             && !"VALID".equals(licenseService.status().state())) {
             writeError(response, HttpServletResponse.SC_FORBIDDEN,
                 "LICENSE_REQUIRED", "A valid signed license is required to use this feature.");
@@ -132,6 +135,7 @@ public class LocalTokenFilter extends OncePerRequestFilter {
     private static boolean requiresManager(String path, String method) {
         boolean write = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
         if (path.equals("/api/v1/users") || path.startsWith("/api/v1/users/")) return true;
+        if (write && "/api/v1/license/install".equals(path)) return true;
         if (path.startsWith("/api/v1/catalog") && write) return true;
         if (path.startsWith("/api/v1/purchases")
             || path.startsWith("/api/v1/settings")

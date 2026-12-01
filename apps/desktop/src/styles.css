@@ -484,3 +484,28 @@ tbody tr:hover { background: #1d2326; }
 .inline-notice.success { margin:10px 0; padding:10px 12px; border:1px solid #355446; border-radius:4px; color:#a9cfb7; background:#17251f; font-size:11px; }
 @media (max-width: 800px) { .inventory-valuation-panel { grid-template-columns:1fr 1fr; } .inventory-valuation-panel > div:first-child { grid-column:1/-1; } }
 @media (max-width: 520px) { .inventory-valuation-panel { grid-template-columns:1fr; } .inventory-valuation-panel > div:first-child { grid-column:auto; } .inventory-valuation-actions { justify-content:flex-start; } }
+
+
+.license-install-form {
+  margin-top: 16px;
+}
+.license-install-form input[type="file"] {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px;
+  border: 1px dashed #49565b;
+  border-radius: 5px;
+  color: #c9d0d1;
+  background: #171d20;
+}
+.license-install-form .primary-action {
+  margin-top: 8px;
+}
+.license-renewal-gate {
+  width: min(760px, calc(100vw - 32px));
+  padding: 18px;
+}
+.license-renewal-gate .license-status-card,
+.license-renewal-gate .license-install-form {
+  text-align: right;
+}

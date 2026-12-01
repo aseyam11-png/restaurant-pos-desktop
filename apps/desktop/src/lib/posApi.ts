@@ -320,6 +320,7 @@ export interface LicenseStatus {
   expiresAt: string | null;
   features: string[];
   message: string;
+  enforcementRequired: boolean;
 }
 
 export interface UpdateStoreSettings {
@@ -539,6 +540,8 @@ export const authApi = {
 
 export const posApi = {
   licenseStatus: () => apiRequest<LicenseStatus>("GET", "/api/v1/license/status"),
+  installLicense: (envelopeJson: string) =>
+    apiRequest<LicenseStatus>("POST", "/api/v1/license/install", { envelopeJson }),
   printers: () => apiRequest<LocalPrinter[]>("GET", "/api/v1/printing/printers"),
   printerSettings: () => apiRequest<PrinterSettings>("GET", "/api/v1/printing/settings"),
   updatePrinterSettings: (body: PrinterSettings) =>

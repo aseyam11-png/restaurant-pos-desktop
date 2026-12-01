@@ -25,7 +25,7 @@ The licensing policy is not finalized in this repository: subscription term, gra
 - `LINUX_SIGNING_PRIVATE_KEY` (ASCII-armored GPG private key), `LINUX_SIGNING_KEY_ID`, and `LINUX_SIGNING_KEY_PASSPHRASE`.
 - `LICENSE_SIGNING_PRIVATE_KEY` must exist only in a separate license-issuance environment, never in the desktop CI build job.
 
-These names define an interface only. No credential, license issuer, customer license, or production signature is present until an authorized owner provisions and verifies it.
+These names define an interface only. In addition, tagged commercial builds require the non-secret GitHub repository variable `POS_LICENSE_PUBLIC_KEY`; the value must be the one-line Base64 DER public key created by the vendor key-generation script. The build embeds this public key and enables `POS_LICENSE_ENFORCE=true`. Release builds ignore customer-supplied runtime environment overrides for the embedded key. No license private key, customer license, or production signature is present until an authorized owner provisions and verifies it.
 
 ## Update-signing status
 
@@ -38,3 +38,12 @@ The repository does not yet configure a Tauri updater plugin, signed update mani
 3. Create a v* tag only after the release owner approves the source commit and release notes.
 4. Verify Authenticode, Apple notarization/stapling, or GPG verification for each platform artifact.
 5. Do not treat installer signing as proof of a valid customer license; license issuance uses a separate key and process.
+
+
+## License enforcement behavior
+
+- The API checks the signed local license before ordinary authenticated business endpoints. Health, setup/login, license-status, and the owner-only license-install endpoint remain available so an owner can recover from an expired or missing license.
+- The license-install endpoint still requires the per-installation local API token and a valid owner user session. It does not permit cashier or manager accounts to install a license.
+- The desktop host stores the customer envelope under the user's application data directory as `license.json`. The server validates signature and validity dates before writing a temporary file and replacing the active envelope.
+- A v* tag fails before building the installer when `POS_LICENSE_PUBLIC_KEY` is not configured. Configure the repository variable only with the vendor public key; never upload the private signing key.
+- Offline expiry still depends on the local clock. The current implementation does not provide secure time, machine binding, revocation or grace-period enforcement.

@@ -137,12 +137,43 @@ fn start_local_api(
 
     let java_binary = resolve_java_binary(&resource_dir)?;
     let (stdout, stderr) = open_local_api_logs(app)?;
+    let app_data_directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&app_data_directory)
+        .map_err(|error| format!("Could not create the application data directory: {error}"))?;
+    let license_path = app_data_directory.join("license.json");
+    // A vendor key embedded at build time is authoritative in release builds.
+    // Runtime environment overrides are accepted only for developer builds
+    // where no vendor key has been compiled into the application.
+    let license_public_key = option_env!("POS_LICENSE_PUBLIC_KEY")
+        .map(str::to_string)
+        .or_else(|| {
+            if cfg!(debug_assertions) {
+                std::env::var("POS_LICENSE_PUBLIC_KEY").ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let license_enforcement = option_env!("POS_LICENSE_ENFORCE")
+        .map(str::to_string)
+        .or_else(|| {
+            if cfg!(debug_assertions) {
+                std::env::var("POS_LICENSE_ENFORCE").ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "false".to_string());
+
     Command::new(java_binary)
         .arg("-jar")
         .arg(jar_path)
         .env("POS_BIND_ADDRESS", "127.0.0.1")
         .env("POS_LOCAL_API_PORT", "17890")
         .env("POS_LOCAL_TOKEN", token)
+        .env("POS_LICENSE_FILE", license_path)
+        .env("POS_LICENSE_PUBLIC_KEY", license_public_key)
+        .env("POS_LICENSE_ENFORCE", license_enforcement)
         .env(
             "POS_DB_URL",
             format!("jdbc:postgresql://{}:{}/{}", database.host, database.port, database.database),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import {
   apiStatus,
   authApi,
@@ -8,6 +8,7 @@ import {
   type ApiStatus,
   type AuthSession,
   type DatabaseConfigStatus,
+  type LicenseStatus,
   type StoreSettings,
 } from "./lib/posApi";
 import { AuthGate } from "./components/AuthGate";
@@ -92,24 +93,21 @@ function errorText(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-function LicensePage({ enabled }: { enabled: boolean }) {
-  const [license, setLicense] = useState<{
-    state: "UNCONFIGURED" | "VALID" | "EXPIRED" | "INVALID";
-    licenseId: string | null;
-    customerName: string | null;
-    plan: string | null;
-    expiresAt: string | null;
-    features: string[];
-    message: string;
-  } | null>(null);
+function LicensePage({ enabled, onValid }: { enabled: boolean; onValid?: () => void }) {
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [envelopeJson, setEnvelopeJson] = useState("");
+  const [fileName, setFileName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
   const refresh = async () => {
     setBusy(true);
     setError("");
     try {
-      setLicense(await posApi.licenseStatus());
+      const current = await posApi.licenseStatus();
+      setLicense(current);
+      if (current.enforcementRequired && current.state === "VALID") onValid?.();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -121,6 +119,48 @@ function LicensePage({ enabled }: { enabled: boolean }) {
     if (enabled) void refresh();
   }, [enabled]);
 
+  const selectLicenseFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError("");
+    if (file.size < 1 || file.size > 65_536) {
+      setError("حجم ملف الترخيص يجب ألا يتجاوز 64 كيلوبايت.");
+      event.target.value = "";
+      return;
+    }
+    try {
+      setEnvelopeJson(await file.text());
+      setFileName(file.name);
+    } catch {
+      setError("تعذر قراءة ملف الترخيص المحدد.");
+      event.target.value = "";
+    }
+  };
+
+  const install = async () => {
+    if (!envelopeJson.trim()) {
+      setError("اختر ملف الترخيص الموقّع أولاً.");
+      return;
+    }
+    setInstalling(true);
+    setError("");
+    try {
+      const installed = await posApi.installLicense(envelopeJson);
+      setLicense(installed);
+      if (installed.state !== "VALID") {
+        setError("لم يصبح الترخيص صالحاً بعد التثبيت. تحقق من الملف وتواصل مع مزوّد الترخيص.");
+        return;
+      }
+      setEnvelopeJson("");
+      setFileName("");
+      onValid?.();
+    } catch (reason) {
+      setError("لم يُستبدل الترخيص الحالي: " + errorText(reason));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
   const stateName = license?.state === "VALID"
     ? "صالح" : license?.state === "EXPIRED" ? "منتهٍ"
       : license?.state === "INVALID" ? "غير صالح" : "غير مفعّل";
@@ -129,7 +169,7 @@ function LicensePage({ enabled }: { enabled: boolean }) {
     <section className="page-panel operations-panel">
       <div className="panel-heading">
         <div><span className="workspace-kicker">LICENSE STATUS</span><h2>الترخيص التجاري</h2></div>
-        <button className="secondary-action" type="button" onClick={() => void refresh()} disabled={!enabled || busy}>تحديث الحالة</button>
+        <button className="secondary-action" type="button" onClick={() => void refresh()} disabled={!enabled || busy || installing}>تحديث الحالة</button>
       </div>
       {error && <div className="inline-notice error" role="alert">{error}</div>}
       {license && (
@@ -142,11 +182,23 @@ function LicensePage({ enabled }: { enabled: boolean }) {
             <div><dt>الخطة</dt><dd>{license.plan || "—"}</dd></div>
             <div><dt>تاريخ الانتهاء</dt><dd>{license.expiresAt ? new Date(license.expiresAt).toLocaleString("ar-PS") : "—"}</dd></div>
             <div><dt>الميزات</dt><dd>{license.features.length ? license.features.join("، ") : "—"}</dd></div>
+            <div><dt>فرض التفعيل التجاري</dt><dd>{license.enforcementRequired ? "مفعّل" : "غير مفعّل في هذا البناء"}</dd></div>
           </dl>
         </div>
       )}
+      <form className="operation-form-card license-install-form" onSubmit={(event) => { event.preventDefault(); void install(); }}>
+        <h3>تثبيت أو تجديد ملف الترخيص</h3>
+        <p className="form-hint">اختر ملف JSON الصادر من مزوّد Restaurant POS. يتحقق الخادم من توقيع Ed25519 وتاريخ الصلاحية قبل استبدال الملف الحالي.</p>
+        <label>ملف الترخيص الموقّع
+          <input type="file" accept=".json,application/json" onChange={(event) => void selectLicenseFile(event)} disabled={!enabled || busy || installing} />
+        </label>
+        {fileName && <p className="form-hint">الملف المحدد: {fileName}</p>}
+        <button className="primary-action" type="submit" disabled={!enabled || busy || installing || !envelopeJson.trim()}>
+          {installing ? "جارٍ التحقق والتثبيت…" : "التحقق من الترخيص وتثبيته"}
+        </button>
+      </form>
       <div className="report-note">
-        هذه الشاشة تعرض نتيجة التحقق فقط. إصدار الترخيص والتجديد وعدد الأجهزة والنقل وفترة السماح والتحقق من ساعة النظام وتوقيع التحديثات ليست دورة تجارية مكتملة بعد؛ لا تستخدم حالة التحقق الحالية كاشتراك تجاري جاهز.
+        لا يخرج مفتاح التوقيع الخاص من بيئة مزوّد الترخيص. يظل إصدار الفواتير والتجديد المالي وفترة السماح ونقل الترخيص بين الأجهزة ومقاومة التلاعب بساعة النظام وإلغاء التراخيص عن بُعد خارج هذه المرحلة.
       </div>
     </section>
   );
@@ -162,6 +214,8 @@ export default function App() {
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsError, setSettingsError] = useState("");
+  const [licenseBlocked, setLicenseBlocked] = useState(false);
+  const [licenseRevision, setLicenseRevision] = useState(0);
   const [toast, setToast] = useState("");
 
   const inspectRuntime = async () => {
@@ -215,12 +269,22 @@ export default function App() {
     let active = true;
     if (!session || session.mustChangePassword) {
       setStoreSettings(null);
+      setLicenseBlocked(false);
+      setSettingsLoading(false);
       return () => { active = false; };
     }
     setSettingsLoading(true);
     setSettingsError("");
     (async () => {
       try {
+        const license = await posApi.licenseStatus();
+        if (!active) return;
+        const blocked = license.enforcementRequired && license.state !== "VALID";
+        setLicenseBlocked(blocked);
+        if (blocked) {
+          setStoreSettings(null);
+          return;
+        }
         const settings = await posApi.storeSettings();
         if (active) setStoreSettings(settings);
       } catch (reason) {
@@ -230,7 +294,7 @@ export default function App() {
       }
     })();
     return () => { active = false; };
-  }, [session?.userId, session?.mustChangePassword]);
+  }, [session?.userId, session?.mustChangePassword, licenseRevision]);
 
   const logout = async () => {
     try {
@@ -295,6 +359,33 @@ export default function App() {
     return <ChangePasswordGate session={session} onChanged={setSession} />;
   }
 
+  if (licenseBlocked) {
+    if (session.role !== "OWNER") {
+      return (
+        <main className="system-gate" dir="rtl">
+          <section>
+            <span className="workspace-kicker">COMMERCIAL LICENSE REQUIRED</span>
+            <h1>الترخيص التجاري يحتاج إلى تجديد</h1>
+            <p>أوقف النظام العمليات لأن الترخيص غير صالح أو منتهٍ. اطلب من مالك المنشأة تثبيت ملف الترخيص الجديد قبل متابعة البيع.</p>
+            <button className="secondary-action" type="button" onClick={() => void logout()}>تسجيل الخروج</button>
+          </section>
+        </main>
+      );
+    }
+    return (
+      <main className="system-gate license-renewal-gate" dir="rtl">
+        <LicensePage
+          enabled
+          onValid={() => {
+            setLicenseBlocked(false);
+            setLicenseRevision((value) => value + 1);
+            setPage("cashier");
+          }}
+        />
+      </main>
+    );
+  }
+
   const visiblePages = allowedPages(session.role);
   const activePage = visiblePages.has(page) ? page : "cashier";
   const canManage = session.role !== "CASHIER";
@@ -343,7 +434,7 @@ export default function App() {
       case "settings":
         return <StoreSettingsPage enabled={enabled} settings={storeSettings} onSaved={setStoreSettings} />;
       case "license":
-        return <LicensePage enabled={enabled} />;
+        return <LicensePage enabled={enabled} onValid={() => { setLicenseBlocked(false); setLicenseRevision((value) => value + 1); }} />;
       default:
         return <CashierPage enabled={enabled} currency={storeSettings.currency} taxRatePercent={storeSettings.taxRatePercent} />;
     }
