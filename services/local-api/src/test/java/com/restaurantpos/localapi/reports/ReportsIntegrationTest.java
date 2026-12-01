@@ -222,7 +222,7 @@ class ReportsIntegrationTest {
         );
 
         String tomorrow = LocalDate.now(ZoneId.systemDefault()).plusDays(1).toString();
-        String currentSnapshot = java.time.OffsetDateTime.now(ZoneId.systemDefault()).minusSeconds(1).toString();
+        String currentSnapshot = java.time.OffsetDateTime.parse(order.createdAt()).plusSeconds(1).toString();
         String futureSnapshot = java.time.OffsetDateTime.now(ZoneId.systemDefault()).plusDays(2).toString();
 
         mvc.perform(get("/api/v1/reports/sales/profit")
