@@ -107,7 +107,6 @@ public class ReportsController {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @GetMapping("/sales/profit")
     public ProfitSummary profitSummary(
         @RequestParam(required = false) LocalDate from,
