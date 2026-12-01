@@ -67,6 +67,10 @@ jobs:
               throw "PowerShell syntax validation failed for $path."
             }
           }
+      - name: Test PostgreSQL Windows service version selection
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/database/test-postgres-discovery.ps1
       - name: Validate database installer scripts (Unix)
         if: runner.os != 'Windows'
         shell: bash
