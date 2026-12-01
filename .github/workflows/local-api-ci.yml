@@ -93,7 +93,7 @@ jobs:
 
           # Re-running the bootstrap against the already-migrated legacy database
           # must preserve its existing business rows and ownership migration.
-          printf '%s\\n' \
+          printf '%s\n' \
             'postgres' \
             'ci-postgres-admin-password' \
             'ci-runtime-password' \
