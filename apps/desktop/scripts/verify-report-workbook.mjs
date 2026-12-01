@@ -26,6 +26,15 @@ const sample = {
     costOfGoodsSold: 180,
     grossProfitBeforeRefunds: 220,
     grossMarginPercent: 55,
+    refundedSalesBeforeTax: 20,
+    netSalesAfterRefundsBeforeTax: 380,
+    grossProfitAfterRefundsBeforeTax: 200,
+    inventoryLossCostComplete: true,
+    uncostedInventoryLosses: 0,
+    inventoryLossValue: 10,
+    profitAfterInventoryLossesBeforeTax: 190,
+    recordedOperatingExpenses: 30,
+    operatingResultBeforeTax: 160,
     inventoryValuationComplete: false,
     unvaluedStockItems: 1,
     inventoryValue: null,
@@ -103,6 +112,9 @@ assert.ok(summaryRows.some((row) => row[0] === "عدد الطلبات غير ا�
 
 const profitRows = XLSX.utils.sheet_to_json(reopened.Sheets["الربحية"], { header: 1 });
 assert.ok(profitRows.some((row) => row[0] === "الربح الإجمالي قبل الاستردادات" && row[1] === 220));
+assert.ok(profitRows.some((row) => row[0] === "صافي المبيعات بعد الاسترداد وقبل الضريبة" && row[1] === 380));
+assert.ok(profitRows.some((row) => row[0] === "هالك واستهلاك وتسويات مخزون" && row[1] === 10));
+assert.ok(profitRows.some((row) => row[0] === "النتيجة التشغيلية قبل الضريبة" && row[1] === 160));
 assert.ok(profitRows.some((row) => row[0] === "قيمة المخزون" && row[1] === "غير مكتملة"));
 
 const productSheet = reopened.Sheets["المنتجات"];

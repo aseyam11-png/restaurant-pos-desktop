@@ -14,8 +14,14 @@ import com.restaurantpos.localapi.catalog.CatalogDtos.PricingMode;
 import com.restaurantpos.localapi.catalog.CatalogService;
 import com.restaurantpos.localapi.cash.CashShiftDtos.OpenShiftRequest;
 import com.restaurantpos.localapi.cash.CashShiftService;
+import com.restaurantpos.localapi.expenses.ExpenseDtos.CreateExpenseRequest;
+import com.restaurantpos.localapi.expenses.ExpenseService;
+import com.restaurantpos.localapi.inventory.InventoryDtos.MovementType;
+import com.restaurantpos.localapi.inventory.InventoryDtos.RecordMovementRequest;
+import com.restaurantpos.localapi.inventory.InventoryService;
 import com.restaurantpos.localapi.orders.OrderDtos;
 import com.restaurantpos.localapi.orders.OrderService;
+import com.restaurantpos.localapi.orders.OrderDtos.PaymentMethod;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.CreatePurchaseRequest;
 import com.restaurantpos.localapi.purchases.PurchaseDtos.PurchaseLineRequest;
 import com.restaurantpos.localapi.purchases.PurchaseService;
@@ -42,6 +48,8 @@ class ReportsIntegrationTest {
     @Autowired private CashShiftService cashShifts;
     @Autowired private OrderService orders;
     @Autowired private PurchaseService purchases;
+    @Autowired private InventoryService inventory;
+    @Autowired private ExpenseService expenses;
 
     @Test
     void paymentMethodReportSeparatesConfirmedPendingAndRefundedAmounts() throws Exception {
@@ -87,6 +95,9 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$.salesCostComplete").value(false))
             .andExpect(jsonPath("$.uncostedSalesLines").value(1))
             .andExpect(jsonPath("$.grossProfitBeforeRefunds").value(nullValue()));
+            .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(nullValue()))
+            .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(nullValue()))
+            .andExpect(jsonPath("$.operatingResultBeforeTax").value(nullValue()));
 
         String beforeOrder = java.time.OffsetDateTime.now().minusSeconds(5).toString();
         mvc.perform(get("/api/v1/reports/sales/summary")
@@ -107,6 +118,79 @@ class ReportsIntegrationTest {
             .header("Authorization", "Bearer " + owner.accessToken()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void operatingResultIncludesRefundedSalesCostedInventoryLossAndRecordedExpenses() throws Exception {
+        var owner = auth.bootstrap(new BootstrapRequest(
+            "profit_owner_" + UUID.randomUUID().toString().substring(0, 8),
+            "Profit Owner",
+            "A-Strong-Password-2026"
+        ));
+        var category = catalog.createCategory(new CreateCategoryRequest("Profit " + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Profit tracked item", "piece", PricingMode.FIXED,
+            new BigDecimal("20.00"), true
+        ));
+
+        cashShifts.open(new OpenShiftRequest(BigDecimal.ZERO, "Profit test"));
+        purchases.create("profit-purchase-" + UUID.randomUUID(), new CreatePurchaseRequest(
+            null,
+            List.of(new PurchaseLineRequest(product.id(), new BigDecimal("2.000"), new BigDecimal("10.00"))),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            null,
+            "ILS",
+            "Profit test",
+            java.time.OffsetDateTime.now(ZoneId.systemDefault())
+        ));
+
+        var order = orders.createOrder("profit-order-" + UUID.randomUUID(), new OrderDtos.CreateOrderRequest(
+            "Profit customer",
+            OrderDtos.OrderType.TAKEAWAY,
+            List.of(new OrderDtos.OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            "ILS",
+            List.of(new OrderDtos.PaymentRequest(PaymentMethod.CASH, new BigDecimal("20.00"), null))
+        ));
+        orders.refundOrder(order.id(), "Integration report refund", "Profit test");
+
+        inventory.recordMovement(new RecordMovementRequest(
+            product.id(),
+            MovementType.WASTE,
+            new BigDecimal("-0.500"),
+            "Costed waste",
+            "Profit test",
+            null
+        ));
+        expenses.create("profit-expense-" + UUID.randomUUID(), new CreateExpenseRequest(
+            "Utilities",
+            "Recorded operating cost",
+            new BigDecimal("2.00"),
+            PaymentMethod.WALLET,
+            java.time.OffsetDateTime.now(ZoneId.systemDefault()),
+            "Profit test"
+        ));
+
+        String date = LocalDate.now(ZoneId.systemDefault()).toString();
+        mvc.perform(get("/api/v1/reports/sales/profit")
+            .param("from", date)
+            .param("to", date)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.salesCostComplete").value(true))
+            .andExpect(jsonPath("$.salesAfterDiscountBeforeTax").value(20.0))
+            .andExpect(jsonPath("$.costOfGoodsSold").value(10.0))
+            .andExpect(jsonPath("$.refundedSalesBeforeTax").value(20.0))
+            .andExpect(jsonPath("$.netSalesAfterRefundsBeforeTax").value(0.0))
+            .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(-10.0))
+            .andExpect(jsonPath("$.inventoryLossCostComplete").value(true))
+            .andExpect(jsonPath("$.inventoryLossValue").value(5.0))
+            .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(-15.0))
+            .andExpect(jsonPath("$.recordedOperatingExpenses").value(2.0))
+            .andExpect(jsonPath("$.operatingResultBeforeTax").value(-17.0));
     }
 
     @Test

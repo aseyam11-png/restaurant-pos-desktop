@@ -131,7 +131,7 @@ class OperationsIntegrationTest {
                 "Opening stocktake valuation"
             ));
             assertEquals(new BigDecimal("7.500000"), valued.averageUnitCost());
-            assertEquals(new BigDecimal("30.00"), valued.inventoryValue());
+            assertEquals(new BigDecimal("30.0000"), valued.inventoryValue());
 
             assertThrows(PosException.class, () -> inventory.revalueStock(new RevalueStockRequest(
                 product.id(), new BigDecimal("3.000"), new BigDecimal("20.00"),
@@ -151,6 +151,21 @@ class OperationsIntegrationTest {
             Long.class, product.id()
         );
         assertEquals(1L, audits);
+    }
+
+    @Test
+    void emptyTrackedProductHasKnownZeroInventoryValueWithoutOpeningCost() {
+        var category = catalog.createCategory(new CreateCategoryRequest("Empty-stock-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Empty tracked product", "piece", PricingMode.FIXED,
+            new BigDecimal("4.00"), true
+        ));
+
+        var balance = inventory.listBalances("Empty tracked product", false, 10).get(0);
+        assertEquals(new BigDecimal("0.000"), balance.quantityOnHand());
+        assertTrue(balance.costValued());
+        assertEquals(new BigDecimal("0.0000"), balance.inventoryValue());
+        assertNull(balance.averageUnitCost());
     }
 
     @Test

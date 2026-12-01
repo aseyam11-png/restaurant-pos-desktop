@@ -65,14 +65,18 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
     ["قيمة الطلبات غير الملغاة", money(summary.orderValue, currency)],
     ["التحصيلات المؤكدة", money(summary.confirmedCollections, currency)],
     ["الدفعات المعلّقة", money(summary.pendingConfirmations, currency)],
-    ["المبالغ المستردة", money(summary.refundedAmount, currency)],
+    ["المبالغ المستردة المسجلة", money(summary.refundedAmount, currency)],
     ["المبيعات بعد الخصم وقبل الضريبة", money(profit.salesAfterDiscountBeforeTax, currency)],
+    ["المبالغ المستردة قبل الضريبة", money(profit.refundedSalesBeforeTax, currency)],
+    ["صافي المبيعات بعد الاسترداد وقبل الضريبة", money(profit.netSalesAfterRefundsBeforeTax, currency)],
     ["تكلفة البضاعة المباعة", profit.salesCostComplete ? money(profit.costOfGoodsSold, currency) : "غير مكتملة"],
-    ["الربح الإجمالي قبل الاستردادات", money(profit.grossProfitBeforeRefunds, currency)],
+    ["الربح الإجمالي بعد الاستردادات", money(profit.grossProfitAfterRefundsBeforeTax, currency)],
+    ["الهالك والاستهلاك وتسويات المخزون", profit.inventoryLossCostComplete ? money(profit.inventoryLossValue, currency) : "غير مكتملة"],
+    ["النتيجة بعد خسائر المخزون", money(profit.profitAfterInventoryLossesBeforeTax, currency)],
+    ["المصروفات التشغيلية المسجلة", money(profit.recordedOperatingExpenses, currency)],
+    ["النتيجة التشغيلية قبل الضريبة", money(profit.operatingResultBeforeTax, currency)],
     ["قيمة المخزون الحالي", profit.inventoryValuationComplete ? money(profit.inventoryValue, currency) : "غير مكتملة"],
-    ["المصروفات المسجلة", money(input.expenses.reduce((sum, row) => sum + row.amount, 0), currency)],
   ];
-
   const paymentRows = input.paymentMethods.map((row) => [
     row.method === "CASH" ? "نقدي" : row.method === "WALLET" ? "محفظة" : "بطاقة",
     row.paymentCount,
@@ -118,8 +122,11 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
   const generatedAt = new Date().toLocaleString("ar-PS");
   const costWarning = profit.salesCostComplete
     ? "تكلفة أسطر المبيعات مكتملة ضمن البيانات المسجلة."
-    : "الربح غير مكتمل: يوجد " + profit.uncostedSalesLines + " سطر بيع بلا تكلفة موثوقة.";
-  const inventoryWarning = profit.inventoryValuationComplete
+    : "النتيجة التشغيلية غير مكتملة: يوجد " + profit.uncostedSalesLines + " سطر بيع بلا تكلفة موثوقة.";
+  const inventoryWarning = profit.inventoryLossCostComplete
+    ? "تكلفة خسائر المخزون المسجلة مكتملة."
+    : "توجد " + profit.uncostedInventoryLosses + " حركات هالك/استهلاك/تسوية سالبة بلا تكلفة موثوقة.";
+  const valuationWarning = profit.inventoryValuationComplete
     ? "قيمة المخزون الحالي مكتملة للأرصدة المعروضة."
     : "توجد " + profit.unvaluedStockItems + " أصناف ذات رصيد مخزني غير مُقيّم.";
 
@@ -164,7 +171,7 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
 </header>
 <h2>الملخص المالي</h2>
 <div class="totals">${totals.map(([label, value]) => '<div class="metric"><span>' + escapeHtml(label) + '</span><strong>' + escapeHtml(value) + '</strong></div>').join("")}</div>
-<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>الربح الإجمالي قبل الاستردادات والضرائب والمصروفات التشغيلية، ولا يخصم الهالك أو الاستهلاك اليدوي المسجل بحركات المخزون. لا يمثل صافي الربح.</div>
+<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>${escapeHtml(valuationWarning)}<br>النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة فقط. تُحجب عند نقص تكلفة المبيعات أو خسائر المخزون. لا تشمل مصروفات غير مسجلة ولا تمثل صافي الربح المحاسبي أو الضريبي.</div>
 <h2>التحصيل حسب طريقة الدفع</h2>
 ${table(["طريقة الدفع","عدد الدفعات","المؤكد","المعلّق","المسترد"], paymentRows)}
 <h2>مبيعات المنتجات</h2>

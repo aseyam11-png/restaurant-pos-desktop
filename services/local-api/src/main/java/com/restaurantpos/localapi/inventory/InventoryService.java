@@ -178,8 +178,12 @@ public class InventoryService {
 
  private static BalanceView balanceView(UUID id,long number,String name,String unit,BigDecimal quantity,
   BigDecimal minimum,BigDecimal averageCost,BigDecimal inventoryValue,OffsetDateTime updatedAt){
-  boolean valued=inventoryValue!=null&&(quantity.signum()==0||averageCost!=null);
-  return new BalanceView(id,number,name,unit,quantity,minimum,averageCost,inventoryValue,valued,
+  boolean zeroQuantity=quantity.signum()==0;
+  BigDecimal displayedAverageCost=zeroQuantity?null:averageCost;
+  BigDecimal displayedInventoryValue=zeroQuantity&&inventoryValue==null
+    ?BigDecimal.ZERO.setScale(4):inventoryValue;
+  boolean valued=displayedInventoryValue!=null&&(zeroQuantity||averageCost!=null);
+  return new BalanceView(id,number,name,unit,quantity,minimum,displayedAverageCost,displayedInventoryValue,valued,
     quantity.compareTo(minimum)<=0,updatedAt);
  }
 

@@ -119,6 +119,15 @@ export interface ProfitSummary {
   costOfGoodsSold: number | null;
   grossProfitBeforeRefunds: number | null;
   grossMarginPercent: number | null;
+  refundedSalesBeforeTax: number;
+  netSalesAfterRefundsBeforeTax: number;
+  grossProfitAfterRefundsBeforeTax: number | null;
+  inventoryLossCostComplete: boolean;
+  uncostedInventoryLosses: number;
+  inventoryLossValue: number | null;
+  profitAfterInventoryLossesBeforeTax: number | null;
+  recordedOperatingExpenses: number;
+  operatingResultBeforeTax: number | null;
   inventoryValuationComplete: boolean;
   unvaluedStockItems: number;
   inventoryValue: number | null;

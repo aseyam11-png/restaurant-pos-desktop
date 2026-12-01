@@ -251,14 +251,39 @@ export function ReportsPage({ enabled, currency }: Props) {
           </div>
           <div className="report-grid report-grid-compact">
             <article>
-              <small>تكلفة البضاعة المباعة</small>
+              <small>تكلفة البضاعة المباعة (COGS)</small>
               <strong>{profit?.salesCostComplete && profit.costOfGoodsSold !== null ? money(profit.costOfGoodsSold, currency) : "غير مكتملة"}</strong>
-              <span>{profit?.uncostedSalesLines ? profit.uncostedSalesLines + " سطر بيع بلا تكلفة" : "تكلفة الأسطر المسعّرة"}</span>
+              <span>{profit?.uncostedSalesLines ? profit.uncostedSalesLines + " سطر بيع بلا تكلفة" : "تكلفة كل أسطر البيع معروفة"}</span>
             </article>
             <article>
               <small>الربح الإجمالي قبل الاستردادات</small>
               <strong>{profit?.grossProfitBeforeRefunds !== null && profit?.grossProfitBeforeRefunds !== undefined ? money(profit.grossProfitBeforeRefunds, currency) : "غير متاح"}</strong>
               <span>{profit?.grossMarginPercent === null || profit?.grossMarginPercent === undefined ? "هامش الربح غير مكتمل" : profit.grossMarginPercent.toFixed(2) + "% هامش إجمالي"}</span>
+            </article>
+            <article>
+              <small>المبيعات المستردة قبل الضريبة</small>
+              <strong>{profit ? money(profit.refundedSalesBeforeTax, currency) : "—"}</strong>
+              <span>مستخرجة من سجل الاستردادات بنسبة قيمة المبيعات إلى الإجمالي</span>
+            </article>
+            <article>
+              <small>الهالك والاستهلاك المخزني</small>
+              <strong>{profit?.inventoryLossCostComplete && profit.inventoryLossValue !== null ? money(profit.inventoryLossValue, currency) : "غير مكتمل"}</strong>
+              <span>{profit?.uncostedInventoryLosses ? profit.uncostedInventoryLosses + " حركة قديمة بلا تكلفة" : "تكلفة حركات الهالك معروفة"}</span>
+            </article>
+            <article>
+              <small>المصروفات التشغيلية المسجلة</small>
+              <strong>{profit ? money(profit.recordedOperatingExpenses, currency) : "—"}</strong>
+              <span>حسب تاريخ المصروف المسجل</span>
+            </article>
+            <article>
+              <small>النتيجة بعد الهالك وقبل المصروفات</small>
+              <strong>{profit?.profitAfterInventoryLossesBeforeTax !== null && profit?.profitAfterInventoryLossesBeforeTax !== undefined ? money(profit.profitAfterInventoryLossesBeforeTax, currency) : "غير مكتملة"}</strong>
+              <span>بعد الاستردادات وCOGS والهالك المسعّر</span>
+            </article>
+            <article>
+              <small>النتيجة التشغيلية قبل الضريبة</small>
+              <strong>{profit?.operatingResultBeforeTax !== null && profit?.operatingResultBeforeTax !== undefined ? money(profit.operatingResultBeforeTax, currency) : "غير متاحة"}</strong>
+              <span>تُحسب فقط عند اكتمال تكاليف البيع والهالك المسجل</span>
             </article>
             <article>
               <small>قيمة المخزون الحالي</small>
@@ -363,7 +388,7 @@ export function ReportsPage({ enabled, currency }: Props) {
         </>
       )}
       <div className="report-export-note">
-        التقرير يعرض تكلفة البضاعة والربح الإجمالي فقط عندما تكون تكلفة كل أسطر البيع معروفة. الربح الإجمالي قبل الاستردادات والضرائب والمصروفات التشغيلية، ولا يخصم الهالك أو الاستهلاك اليدوي المسجل بحركات المخزون. لا يمثل صافي الربح. الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. PDF يفتح نافذة الطباعة بخطوط النظام واتجاه عربي RTL؛ اختر «حفظ كملف PDF». حد PDF هو 10,000 سجل لكل قائمة، وExcel حتى 50,000.
+        النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة. تُحجب إذا كانت تكلفة المبيعات أو خسائر المخزون غير مكتملة. لا تشمل مصروفات لم تُسجل ولا تمثل صافي ربح محاسبي أو ضريبي. الاسترداد النقدي لا يثبت عودة البضاعة للمخزون. PDF يفتح نافذة الطباعة بخطوط النظام واتجاه عربي RTL؛ اختر «حفظ كملف PDF». حد PDF هو 10,000 سجل لكل قائمة، وExcel حتى 50,000.
       </div>
     </section>
   );
