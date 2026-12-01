@@ -159,6 +159,8 @@ class ReportsIntegrationTest {
             "ILS",
             List.of(new OrderDtos.PaymentRequest(PaymentMethod.CASH, new BigDecimal("20.00"), null))
         ));
+        orders.changePreparationStatus(order.id(), OrderDtos.PreparationStatus.IN_PREPARATION);
+        orders.changePreparationStatus(order.id(), OrderDtos.PreparationStatus.READY);
         orders.changePreparationStatus(order.id(), OrderDtos.PreparationStatus.DELIVERED);
         salesReturns.returnAndRefund(
             order.id(),

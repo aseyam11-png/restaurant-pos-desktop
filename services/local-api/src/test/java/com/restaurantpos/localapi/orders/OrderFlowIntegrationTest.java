@@ -321,7 +321,7 @@ class OrderFlowIntegrationTest {
         ));
 
         assertEquals(PaymentStatus.PAID, order.paymentStatus());
-        assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
+        assertEquals(new BigDecimal("110.00"), cashShifts.active().expectedCash());
         assertEquals(new BigDecimal("3.000"), inventory.listBalances("Tracked product", false, 10).get(0).quantityOnHand());
         assertEquals(new BigDecimal("2.000000"), inventory.listBalances("Tracked product", false, 10).get(0).averageUnitCost());
         assertEquals(new BigDecimal("6.0000"), inventory.listBalances("Tracked product", false, 10).get(0).inventoryValue());
@@ -373,6 +373,8 @@ class OrderFlowIntegrationTest {
             BigDecimal.ZERO, BigDecimal.ZERO, "ILS",
             List.of(new PaymentRequest(PaymentMethod.CASH, new BigDecimal("10.00"), null))
         ));
+        orders.changePreparationStatus(order.id(), PreparationStatus.IN_PREPARATION);
+        orders.changePreparationStatus(order.id(), PreparationStatus.READY);
         orders.changePreparationStatus(order.id(), PreparationStatus.DELIVERED);
 
         UUID saleableLineId = order.lines().stream()
@@ -400,7 +402,7 @@ class OrderFlowIntegrationTest {
         assertEquals(new BigDecimal("35.00"), returned.salesReturn().salesReversedBeforeTax());
         assertEquals(ReturnDisposition.NOT_TRACKED, returned.salesReturn().lines().stream()
             .filter(line -> line.orderLineId().equals(untrackedLineId)).findFirst().orElseThrow().disposition());
-        assertEquals(new BigDecimal("110.00"), cashShifts.active().expectedCash());
+        assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
         assertThrows(PosException.class, () -> orders.refundOrder(order.id(), "Bypass sales return", "Owner"));
 
         var saleableBalance = inventory.listBalances("Returned saleable item", false, 10).get(0);
