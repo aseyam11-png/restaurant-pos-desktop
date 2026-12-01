@@ -367,10 +367,18 @@ class OrderFlowIntegrationTest {
 
         orders.cancelOrder(order.id(), "Legacy order cancellation");
 
-        var balance = inventory.listBalances("Legacy tracked stock", false, 10).get(0);
-        assertEquals(new BigDecimal("5.000"), balance.quantityOnHand());
-        assertEquals(new BigDecimal("10.0000"), balance.inventoryValue());
-        assertEquals(new BigDecimal("2.000000"), balance.averageUnitCost());
+        assertEquals(new BigDecimal("5.000"), jdbc.queryForObject(
+            "SELECT quantity_on_hand FROM inventory_balances WHERE product_id = ?",
+            BigDecimal.class, product.id()
+        ));
+        assertEquals(new BigDecimal("10.0000"), jdbc.queryForObject(
+            "SELECT inventory_value FROM inventory_balances WHERE product_id = ?",
+            BigDecimal.class, product.id()
+        ));
+        assertEquals(new BigDecimal("2.000000"), jdbc.queryForObject(
+            "SELECT average_unit_cost FROM inventory_balances WHERE product_id = ?",
+            BigDecimal.class, product.id()
+        ));
         assertEquals(1L, jdbc.queryForObject(
             "SELECT COUNT(*) FROM inventory_movements WHERE reference_type = 'ORDER' AND reference_id = ? AND movement_type = 'CANCEL_RETURN'",
             Long.class, order.id()
