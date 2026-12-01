@@ -9,19 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Find-Psql {
-    $command = Get-Command psql -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
-
-    $root = Join-Path $env:ProgramFiles "PostgreSQL"
-    if (Test-Path $root) {
-        $match = Get-ChildItem -Path $root -Filter "psql.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
-        if ($match) { return $match.FullName }
-    }
-    return $null
-}
+Import-Module (Join-Path $PSScriptRoot "PostgresDiscovery.psm1") -Force
 
 $services = @(Get-Service -Name "postgresql-x64-*" -ErrorAction SilentlyContinue)
 if ($services.Count -eq 0) {
@@ -35,20 +23,23 @@ if ($services.Count -eq 0) {
     $services = @(Get-Service -Name "postgresql-x64-*" -ErrorAction SilentlyContinue)
 }
 
-$psqlPath = Find-Psql
-if (-not $psqlPath) {
+if ($services.Count -eq 0) {
+    throw "PostgreSQL installer completed but no Windows PostgreSQL service was registered."
+}
+
+$client = Find-PostgresClient
+if (-not $client) {
     throw "A PostgreSQL service exists, but psql.exe could not be located. Repair the PostgreSQL installation and rerun this script."
 }
+$psqlPath = $client.Path
 $binDirectory = Split-Path -Parent $psqlPath
 $env:Path = "$binDirectory;$env:Path"
 $psqlVersion = & $psqlPath --version
 if ($LASTEXITCODE -ne 0) { throw "PostgreSQL client tools failed to start." }
 Write-Host $psqlVersion
 
-if ($services.Count -eq 0) {
-    throw "PostgreSQL installer completed but no Windows PostgreSQL service was registered."
-}
-$service = $services | Sort-Object Name -Descending | Select-Object -First 1
+# Never pair an arbitrary PATH client with a different installed server major.
+$service = Select-PostgresService -Services $services -ClientMajor $client.Major
 if ($service.Status -ne "Running") {
     Start-Service -Name $service.Name
     $service = Get-Service -Name $service.Name
