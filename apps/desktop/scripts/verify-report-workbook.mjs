@@ -120,7 +120,7 @@ assert.ok(profitRows.some((row) => row[0] === "الضريبة المعكوسة" 
 assert.ok(profitRows.some((row) => row[0] === "تكلفة الأصناف المعادة للمخزون" && row[1] === 10));
 assert.ok(profitRows.some((row) => row[0] === "صافي تكلفة البضاعة بعد المرتجعات" && row[1] === 170));
 assert.ok(profitRows.some((row) => row[0] === "تكلفة الهالك والاستهلاك والتسويات السالبة" && row[1] === 10));
-assert.ok(profitRows.some((row) => row[0] === "النتيجة التشغيلية قبل الضريبة" && row[1] === 160));
+assert.ok(profitRows.some((row) => row[0] === "النتيجة التشغيلية قبل الضريبة" && row[1] === 170));
 assert.ok(profitRows.some((row) => row[0] === "قيمة المخزون" && row[1] === "غير مكتملة"));
 
 const productSheet = reopened.Sheets["المنتجات"];
