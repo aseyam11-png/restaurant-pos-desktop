@@ -474,6 +474,7 @@ class OrderFlowIntegrationTest {
         String key = "full-sales-return-" + UUID.randomUUID();
         CreateSalesReturnRequest request = new CreateSalesReturnRequest(
             "Customer returned the complete order",
+            false,
             List.of(
                 new SalesReturnLineRequest(saleableLineId, ReturnDisposition.RESTOCK),
                 new SalesReturnLineRequest(damagedLineId, ReturnDisposition.WRITE_OFF),
@@ -520,6 +521,69 @@ class OrderFlowIntegrationTest {
             "SELECT COUNT(*) FROM payment_refunds WHERE order_id = ?", Long.class, order.id()
         ));
         assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
+    }
+
+    @Test
+    void electronicSalesReturnRequiresExternalRefundAttestationAndRecordsItOnce() {
+        var category = catalog.createCategory(new CreateCategoryRequest("ExternalReturn-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Electronic refund item", "piece", PricingMode.FIXED,
+            new BigDecimal("25.00"), false
+        ));
+        OrderView order = orders.createOrder("external-return-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Electronic return customer",
+            OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), BigDecimal.ONE, null)),
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            "ILS",
+            List.of(new PaymentRequest(PaymentMethod.WALLET, new BigDecimal("25.00"), "0591111222"))
+        ));
+
+        var paymentId = order.payments().get(0).id();
+        orders.confirmPayment(order.id(), paymentId, "Manager");
+        orders.changePreparationStatus(order.id(), PreparationStatus.IN_PREPARATION);
+        orders.changePreparationStatus(order.id(), PreparationStatus.READY);
+        orders.changePreparationStatus(order.id(), PreparationStatus.DELIVERED);
+
+        String key = "external-return-" + UUID.randomUUID();
+        var notAttested = new CreateSalesReturnRequest(
+            "Wallet refund test",
+            false,
+            List.of(new SalesReturnLineRequest(order.lines().get(0).id(), ReturnDisposition.NOT_TRACKED))
+        );
+        assertThrows(PosException.class, () -> salesReturns.returnAndRefund(order.id(), key, notAttested));
+        assertEquals(0L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM sales_returns WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertEquals("CONFIRMED", jdbc.queryForObject(
+            "SELECT status FROM payments WHERE id = ?", String.class, paymentId
+        ));
+
+        var attested = new CreateSalesReturnRequest(
+            "Wallet refund test",
+            true,
+            List.of(new SalesReturnLineRequest(order.lines().get(0).id(), ReturnDisposition.NOT_TRACKED))
+        );
+        var result = salesReturns.returnAndRefund(order.id(), key, attested);
+
+        assertTrue(result.salesReturn().externalRefundsConfirmed());
+        assertNotNull(result.salesReturn().externalRefundsConfirmedBy());
+        assertNotNull(result.salesReturn().externalRefundsConfirmedAt());
+        assertEquals(PaymentStatus.REFUNDED, result.order().paymentStatus());
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM payment_refunds WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM sales_returns WHERE order_id = ?", Long.class, order.id()
+        ));
+        assertFalse(result.order().toString().contains("0591111222"));
+
+        var replay = salesReturns.returnAndRefund(order.id(), key, attested);
+        assertEquals(result.salesReturn().id(), replay.salesReturn().id());
+        assertEquals(1L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM payment_refunds WHERE order_id = ?", Long.class, order.id()
+        ));
     }
 
     @Test

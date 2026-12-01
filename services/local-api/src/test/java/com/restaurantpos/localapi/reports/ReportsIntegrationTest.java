@@ -169,6 +169,7 @@ class ReportsIntegrationTest {
             "profit-sales-return-" + UUID.randomUUID(),
             new CreateSalesReturnRequest(
                 "Integration report customer return",
+                false,
                 List.of(new SalesReturnLineRequest(order.lines().get(0).id(), ReturnDisposition.RESTOCK))
             )
         );

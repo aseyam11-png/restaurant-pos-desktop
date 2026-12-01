@@ -26,6 +26,7 @@ public final class SalesReturnDtos {
 
     public record CreateSalesReturnRequest(
         @NotBlank @Size(max = 240) String reason,
+        boolean externalRefundsConfirmed,
         @NotNull @Size(max = 100) List<@Valid SalesReturnLineRequest> lines
     ) {}
 
@@ -47,6 +48,9 @@ public final class SalesReturnDtos {
         String reason,
         BigDecimal salesReversedBeforeTax,
         BigDecimal taxReversed,
+        boolean externalRefundsConfirmed,
+        String externalRefundsConfirmedBy,
+        OffsetDateTime externalRefundsConfirmedAt,
         String createdBy,
         OffsetDateTime createdAt,
         List<SalesReturnLineView> lines

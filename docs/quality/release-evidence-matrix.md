@@ -28,6 +28,6 @@ CI passing is necessary but is not a substitute for the manual evidence column. 
 - The return, inventory restock at original cost, confirmed-payment reversals, audit event, and outbox event are committed in one transaction and protected by an order lock, unique order return, and idempotency key.
 - Pre-handoff refunds are a separate operation: refund confirmed payments first, then cancel the undelivered order to restore stock. A delivered order cannot use that path.
 - Partial quantity/line returns are not implemented. The operating report records sales on order date and returns/refund events on their execution date; periods containing only returns can therefore show negative sales and negative net COGS.
-- Wallet and card funds are not transferred by the POS. Their refund settlement must be completed and verified externally; the POS records the refund ledger event only.
+- Wallet and card funds are not transferred by the POS. A delivered-order return with confirmed electronic payments is blocked until the owner/manager attests that the external refund was completed and verified. The attesting user and timestamp are persisted in the sales-return ledger. The POS then records the payment-refund ledger event; it does not initiate the external transfer.
 
 - License renewal is a signed-file replacement from the owner UI, not a payment or subscription billing workflow. The commercial tag workflow requires the `POS_LICENSE_PUBLIC_KEY` repository variable and compiles enforced verification into the app.

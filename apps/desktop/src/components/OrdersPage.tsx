@@ -80,12 +80,14 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   const [refundReason, setRefundReason] = useState("");
   const [returnReason, setReturnReason] = useState("");
   const [returnDispositions, setReturnDispositions] = useState<Record<string, ReturnDisposition>>({});
+  const [externalRefundConfirmed, setExternalRefundConfirmed] = useState(false);
   const [salesReturn, setSalesReturn] = useState<SalesReturnView | null>(null);
   const [pendingReturn, setPendingReturn] = useState<{
     key: string;
     orderId: string;
     reason: string;
     lines: SalesReturnLineRequest[];
+    externalRefundsConfirmed: boolean;
   } | null>(null);
   const [newPaymentMethod, setNewPaymentMethod] = useState<PaymentMethod>("CASH");
   const [newPaymentAmount, setNewPaymentAmount] = useState("");
@@ -155,6 +157,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
   }, [enabled]);
 
   useEffect(() => {
+    setExternalRefundConfirmed(false);
     if (!enabled || !selectedId) {
       setSalesReturn(null);
       return;
@@ -244,6 +247,18 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
         setNotice({ kind: "error", message: "أدخل سبب المرتجع أولاً." });
         return;
       }
+      const hasExternalRefunds = selectedOrder.payments.some(
+        (payment) =>
+          (payment.method === "WALLET" || payment.method === "BANK_CARD") &&
+          payment.status === "CONFIRMED"
+      );
+      if (hasExternalRefunds && !externalRefundConfirmed) {
+        setNotice({
+          kind: "error",
+          message: "نفّذ رد المحفظة/البطاقة خارج النظام وتحقق من نجاحه، ثم فعّل إقرار التأكيد قبل تسجيل المرتجع.",
+        });
+        return;
+      }
       const lines: SalesReturnLineRequest[] = selectedOrder.lines
         .map((line) => ({
           orderLineId: line.id,
@@ -256,6 +271,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
         orderId: selectedOrder.id,
         reason: returnReason.trim(),
         lines,
+        externalRefundsConfirmed: hasExternalRefunds && externalRefundConfirmed,
       };
     }
     if (command.orderId !== selectedOrder.id) {
@@ -263,7 +279,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
       return;
     }
     if (!window.confirm(
-      "هذا مرتجع كامل للطلب: سيُعاد تسجيل كل الأصناف المخزنية، ويُعكس كل مبلغ مؤكد مدفوع. الأصناف غير الصالحة للبيع ستبقى تكلفة على المنشأة. رد المحفظة أو البطاقة يجب تنفيذه خارج النظام والتحقق منه. هل تريد المتابعة؟"
+      "هذا مرتجع كامل للطلب: سيُعاد تسجيل كل الأصناف المخزنية، ويُعكس التحصيل النقدي في الوردية. إذا كان هناك دفع بمحفظة أو بطاقة، يجب أن تكون قد نفذت الرد الخارجي وتحققت منه قبل تأكيد الإقرار. الأصناف غير الصالحة للبيع ستبقى تكلفة على المنشأة. هل تريد المتابعة؟"
     )) return;
 
     setPendingReturn(command);
@@ -274,6 +290,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
         command.orderId,
         command.reason,
         command.lines,
+        command.externalRefundsConfirmed,
         command.key,
       );
       updateSelected(result.order);
@@ -283,13 +300,29 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
       setNotice({
         kind: "warning",
         message: "سُجل المرتجع رقم #" + result.salesReturn.returnNumber +
-          " وأُعيدت الأصناف المحددة إلى المخزون. عكس الدفعات النقدية سُجل في الوردية؛ أي رد لمحفظة أو بطاقة يتطلب التنفيذ والتحقق خارج النظام.",
+          " وأُعيدت الأصناف المحددة إلى المخزون. عكس النقد سُجل في الوردية." +
+          (result.salesReturn.externalRefundsConfirmed ? " تم حفظ إقرار تنفيذ رد الدفعات الإلكترونية باسم " + result.salesReturn.externalRefundsConfirmedBy + "." : ""),
       });
     } catch (error) {
-      setNotice({
-        kind: "error",
-        message: "تعذر حسم نتيجة المرتجع. أعد المحاولة بالمفتاح نفسه؛ لا تبدأ مرتجعاً جديداً. " + errorMessage(error),
-      });
+      const message = errorMessage(error);
+      if (message.includes("HTTP 400") || message.includes("HTTP 403") || message.includes("HTTP 404") || message.includes("HTTP 409") || message.includes("HTTP 422")) {
+        setPendingReturn(null);
+        try {
+          const persisted = await posApi.salesReturn(selectedOrder.id);
+          if (persisted) setSalesReturn(persisted);
+        } catch {
+          // Keep the original server response as the actionable error.
+        }
+        setNotice({
+          kind: "error",
+          message: "رفض الخادم الطلب قبل تسجيله. يمكنك مراجعة سبب الرفض وتصحيح خيارات المرتجع. احتفظ بإثبات أي رد خارجي نفذته قبل إعادة المحاولة. " + message,
+        });
+      } else {
+        setNotice({
+          kind: "error",
+          message: "تعذر حسم نتيجة المرتجع. أعد المحاولة بالمفتاح نفسه؛ لا تبدأ مرتجعاً جديداً. " + message,
+        });
+      }
     } finally {
       setBusy(false);
     }
@@ -578,6 +611,25 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                         )}
                       </div>
                     ))}
+                    {selectedOrder.payments.some(
+                      (payment) =>
+                        (payment.method === "WALLET" || payment.method === "BANK_CARD") &&
+                        payment.status === "CONFIRMED"
+                    ) && (
+                      <label className="return-external-confirmation">
+                        <input
+                          type="checkbox"
+                          checked={pendingReturn?.orderId === selectedOrder.id
+                            ? pendingReturn.externalRefundsConfirmed
+                            : externalRefundConfirmed}
+                          onChange={(event) => setExternalRefundConfirmed(event.target.checked)}
+                          disabled={busy || Boolean(pendingReturn)}
+                        />
+                        <span>
+                          أؤكد أنني نفذت رد جميع مبالغ المحفظة/البطاقة خارج البرنامج وتحققت من نجاحها. سيُحفظ اسم المستخدم ووقت التأكيد في سجل المرتجع.
+                        </span>
+                      </label>
+                    )}
                     <label>سبب المرتجع
                       <input
                         value={pendingReturn?.orderId === selectedOrder.id ? pendingReturn.reason : returnReason}
@@ -601,6 +653,14 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                     <span> · {new Date(salesReturn.createdAt).toLocaleString("ar-PS")}</span>
                     <p>قيمة المبيعات المعكوسة قبل الضريبة: {money(salesReturn.salesReversedBeforeTax, selectedOrder.currency)}</p>
                     <p>الضريبة المعكوسة: {money(salesReturn.taxReversed, selectedOrder.currency)}</p>
+                    {salesReturn.externalRefundsConfirmed && (
+                      <p>
+                        إقرار رد الدفعات الإلكترونية: {salesReturn.externalRefundsConfirmedBy}
+                        {" · "}{salesReturn.externalRefundsConfirmedAt
+                          ? new Date(salesReturn.externalRefundsConfirmedAt).toLocaleString("ar-PS")
+                          : "وقت غير متاح"}
+                      </p>
+                    )}
                     {salesReturn.lines.map((line) => (
                       <p key={line.orderLineId}>
                         {line.productName}: {line.disposition === "RESTOCK" ? "أُعيد للمخزون" : line.disposition === "WRITE_OFF" ? "تالف/غير صالح" : "غير متابع مخزونياً"} — {line.quantity} {line.unit}

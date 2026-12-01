@@ -100,6 +100,30 @@ public class SalesReturnService {
             throw PosException.conflict("ORDER_ALREADY_REFUNDED", "This order has already been refunded.");
         }
 
+        Long externalPayments = jdbc.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM payments
+            WHERE order_id = ? AND status = 'CONFIRMED'
+              AND method IN ('WALLET', 'BANK_CARD')
+            """,
+            Long.class,
+            orderId
+        );
+        boolean hasExternalPayments = externalPayments != null && externalPayments > 0;
+        if (hasExternalPayments && !request.externalRefundsConfirmed()) {
+            throw PosException.conflict(
+                "EXTERNAL_REFUND_CONFIRMATION_REQUIRED",
+                "Complete and verify the wallet/card refund outside the POS, then confirm it before posting the sales return."
+            );
+        }
+        if (!hasExternalPayments && request.externalRefundsConfirmed()) {
+            throw PosException.badRequest(
+                "UNEXPECTED_EXTERNAL_REFUND_CONFIRMATION",
+                "This order has no confirmed wallet/card payments to attest."
+            );
+        }
+
         SalesReturnView existingForOrder = findByOrder(orderId);
         if (existingForOrder != null) {
             throw PosException.conflict("ORDER_ALREADY_RETURNED", "A full return has already been recorded for this order.");
@@ -163,13 +187,19 @@ public class SalesReturnService {
         int inserted = jdbc.update("""
             INSERT INTO sales_returns(
                 id, order_id, idempotency_key, request_hash, reason,
-                sales_reversed_before_tax, tax_reversed, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                sales_reversed_before_tax, tax_reversed,
+                external_refunds_confirmed, external_refunds_confirmed_by, external_refunds_confirmed_at,
+                created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN ? ELSE NULL END, CASE WHEN ? THEN now() ELSE NULL END, ?)
             ON CONFLICT DO NOTHING
             """,
             returnId, orderId, idempotencyKey, requestHash, reason,
             order.subtotal().subtract(order.discountAmount()).setScale(2),
             order.taxAmount().setScale(2),
+            request.externalRefundsConfirmed(),
+            request.externalRefundsConfirmed(),
+            CurrentActor.name(),
+            request.externalRefundsConfirmed(),
             CurrentActor.name()
         );
         if (inserted == 0) {
@@ -228,7 +258,9 @@ public class SalesReturnService {
     @Transactional(readOnly = true)
     public SalesReturnView getReturn(UUID returnId) {
         ReturnHeader header = jdbc.query("""
-            SELECT id, return_no, order_id, reason, sales_reversed_before_tax, tax_reversed, created_by, created_at
+            SELECT id, return_no, order_id, reason, sales_reversed_before_tax, tax_reversed,
+                   external_refunds_confirmed, external_refunds_confirmed_by, external_refunds_confirmed_at,
+                   created_by, created_at
             FROM sales_returns WHERE id = ?
             """,
             rs -> rs.next() ? new ReturnHeader(
@@ -238,6 +270,9 @@ public class SalesReturnService {
                 rs.getString("reason"),
                 rs.getBigDecimal("sales_reversed_before_tax"),
                 rs.getBigDecimal("tax_reversed"),
+                rs.getBoolean("external_refunds_confirmed"),
+                rs.getString("external_refunds_confirmed_by"),
+                rs.getObject("external_refunds_confirmed_at", java.time.OffsetDateTime.class),
                 rs.getString("created_by"),
                 rs.getObject("created_at", java.time.OffsetDateTime.class)
             ) : null,
@@ -267,6 +302,7 @@ public class SalesReturnService {
         return new SalesReturnView(
             header.id(), header.returnNumber(), header.orderId(), header.reason(),
             header.salesReversedBeforeTax(), header.taxReversed(),
+            header.externalRefundsConfirmed(), header.externalRefundsConfirmedBy(), header.externalRefundsConfirmedAt(),
             header.createdBy(), header.createdAt(), lines
         );
     }
@@ -327,7 +363,7 @@ public class SalesReturnService {
 
     private static String hash(UUID orderId, CreateSalesReturnRequest request) {
         try {
-            String canonical = orderId + "|" + request.reason().trim() + "|" + request.lines();
+            String canonical = orderId + "|" + request.reason().trim() + "|" + request.externalRefundsConfirmed() + "|" + request.lines();
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception error) {
             throw new IllegalStateException("SHA-256 is unavailable.", error);
@@ -359,6 +395,9 @@ public class SalesReturnService {
         String reason,
         java.math.BigDecimal salesReversedBeforeTax,
         java.math.BigDecimal taxReversed,
+        boolean externalRefundsConfirmed,
+        String externalRefundsConfirmedBy,
+        java.time.OffsetDateTime externalRefundsConfirmedAt,
         String createdBy,
         java.time.OffsetDateTime createdAt
     ) {}

@@ -509,3 +509,25 @@ tbody tr:hover { background: #1d2326; }
 .license-renewal-gate .license-install-form {
   text-align: right;
 }
+
+.return-external-confirmation {
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  margin:9px 0;
+  padding:10px 11px;
+  border:1px solid #73573d;
+  border-radius:5px;
+  background:#241e18;
+  color:#e0c4a0;
+  font-size:10px;
+  line-height:1.7;
+}
+.return-external-confirmation input {
+  width:16px !important;
+  min-width:16px;
+  height:16px;
+  margin:2px 0 0;
+  accent-color:#bd824b;
+}
+.return-external-confirmation span { flex:1; }

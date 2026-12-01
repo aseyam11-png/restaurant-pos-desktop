@@ -87,6 +87,9 @@ export interface SalesReturnView {
   reason: string;
   salesReversedBeforeTax: number;
   taxReversed: number;
+  externalRefundsConfirmed: boolean;
+  externalRefundsConfirmedBy: string | null;
+  externalRefundsConfirmedAt: string | null;
   createdBy: string;
   createdAt: string;
   lines: SalesReturnLineView[];
@@ -586,8 +589,8 @@ export const posApi = {
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(id)}/refund`, { reason, refundedBy }),
   salesReturn: (id: string) =>
     apiRequest<SalesReturnView | null>("GET", `/api/v1/orders/${encodeURIComponent(id)}/return`),
-  returnAndRefund: (id: string, reason: string, lines: SalesReturnLineRequest[], key: string) =>
-    apiRequest<SalesReturnResult>("POST", `/api/v1/orders/${encodeURIComponent(id)}/return`, { reason, lines }, key),
+  returnAndRefund: (id: string, reason: string, lines: SalesReturnLineRequest[], externalRefundsConfirmed: boolean, key: string) =>
+    apiRequest<SalesReturnResult>("POST", `/api/v1/orders/${encodeURIComponent(id)}/return`, { reason, lines, externalRefundsConfirmed }, key),
   addPayment: (orderId: string, request: PaymentLine, key: string) =>
     apiRequest<OrderView>("POST", `/api/v1/orders/${encodeURIComponent(orderId)}/payments`, request, key),
   confirmPayment: (orderId: string, paymentId: string, confirmedBy: string) =>
