@@ -262,6 +262,41 @@ class OrderFlowIntegrationTest {
         assertFalse(cancelled.toString().contains("0597654321"));
     }
     @Test
+    void cancellationDuringPreparationRestoresTrackedStockValueAndVoidsPendingPayment() {
+        var category = catalog.createCategory(new CreateCategoryRequest("PrepCancel-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Preparation cancellation stock", "piece", PricingMode.FIXED,
+            new BigDecimal("8.00"), true
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            product.id(), MovementType.RECEIPT, new BigDecimal("5.000"),
+            "Opening stock", "Owner", new BigDecimal("2.00")
+        ));
+
+        OrderView order = orders.createOrder("preparation-cancel-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Preparation customer", OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), new BigDecimal("2.000"), null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS",
+            List.of(new PaymentRequest(PaymentMethod.WALLET, new BigDecimal("16.00"), "0591234567"))
+        ));
+        assertEquals(new BigDecimal("3.000"), inventory.listBalances("Preparation cancellation stock", false, 10).get(0).quantityOnHand());
+        assertEquals(new BigDecimal("6.0000"), inventory.listBalances("Preparation cancellation stock", false, 10).get(0).inventoryValue());
+
+        orders.changePreparationStatus(order.id(), PreparationStatus.IN_PREPARATION);
+        OrderView cancelled = orders.cancelOrder(order.id(), "Cancelled after preparation started");
+
+        assertEquals(PreparationStatus.CANCELLED, cancelled.preparationStatus());
+        assertEquals(IndividualPaymentStatus.VOIDED, cancelled.payments().get(0).status());
+        var balance = inventory.listBalances("Preparation cancellation stock", false, 10).get(0);
+        assertEquals(new BigDecimal("5.000"), balance.quantityOnHand());
+        assertEquals(new BigDecimal("10.0000"), balance.inventoryValue());
+        assertEquals(new BigDecimal("2.000000"), balance.averageUnitCost());
+        assertTrue(inventory.listMovements(product.id(), 20).stream()
+            .anyMatch(movement -> movement.movementType().equals("CANCEL_RETURN")));
+        assertFalse(cancelled.toString().contains("0591234567"));
+    }
+
+    @Test
     void cashSaleRefundAndPrePreparationCancellationReconcileCashAndInventory() {
         cashShifts.open(new OpenShiftRequest(new BigDecimal("100.00"), "Owner"));
         var category = catalog.createCategory(new CreateCategoryRequest("StockSale-" + UUID.randomUUID(), 0));

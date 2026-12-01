@@ -348,29 +348,29 @@ public class OrderService {
             );
         }
 
-        if ("NEW".equals(current.preparationStatus())) {
-            List<StockReturn> stockReturns = jdbc.query("""
-                SELECT ol.product_id, SUM(ol.quantity) AS quantity,
-                       CASE WHEN COUNT(*) FILTER (WHERE ol.inventory_cost_value IS NULL) = 0
-                            THEN SUM(ol.inventory_cost_value) ELSE NULL END AS cost_value
-                FROM order_lines ol
-                JOIN products p ON p.id = ol.product_id
-                WHERE ol.order_id = ? AND p.stock_tracked = TRUE
-                GROUP BY ol.product_id
-                """,
-                (rs, row) -> new StockReturn(
-                    rs.getObject("product_id", UUID.class),
-                    rs.getBigDecimal("quantity"),
-                    rs.getBigDecimal("cost_value")
-                ),
-                orderId
+        // Every non-delivered cancellation reverses the stock consumption made
+        // when the order was accepted, regardless of its preparation stage.
+        List<StockReturn> stockReturns = jdbc.query("""
+            SELECT ol.product_id, SUM(ol.quantity) AS quantity,
+                   CASE WHEN COUNT(*) FILTER (WHERE ol.inventory_cost_value IS NULL) = 0
+                        THEN SUM(ol.inventory_cost_value) ELSE NULL END AS cost_value
+            FROM order_lines ol
+            JOIN products p ON p.id = ol.product_id
+            WHERE ol.order_id = ? AND p.stock_tracked = TRUE
+            GROUP BY ol.product_id
+            """,
+            (rs, row) -> new StockReturn(
+                rs.getObject("product_id", UUID.class),
+                rs.getBigDecimal("quantity"),
+                rs.getBigDecimal("cost_value")
+            ),
+            orderId
+        );
+        for (StockReturn stockReturn : stockReturns) {
+            valuation.restoreCancelled(
+                stockReturn.productId(), stockReturn.quantity(), stockReturn.costValue(),
+                orderId, reason.trim(), CurrentActor.name()
             );
-            for (StockReturn stockReturn : stockReturns) {
-                valuation.restoreCancelled(
-                    stockReturn.productId(), stockReturn.quantity(), stockReturn.costValue(),
-                    orderId, reason.trim(), CurrentActor.name()
-                );
-            }
         }
         jdbc.update(
             "UPDATE payments SET status = 'VOIDED' WHERE order_id = ? AND status = 'PENDING_CONFIRMATION'",
