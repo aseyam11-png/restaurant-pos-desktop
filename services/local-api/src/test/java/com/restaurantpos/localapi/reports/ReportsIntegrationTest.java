@@ -32,6 +32,7 @@ import com.restaurantpos.localapi.purchases.PurchaseService;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
@@ -53,6 +54,7 @@ class ReportsIntegrationTest {
     @Autowired private OrderService orders;
     @Autowired private SalesReturnService salesReturns;
     @Autowired private PurchaseService purchases;
+    @Autowired private JdbcTemplate jdbc;
     @Autowired private InventoryService inventory;
     @Autowired private ExpenseService expenses;
 
