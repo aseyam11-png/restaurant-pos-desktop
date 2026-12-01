@@ -53,6 +53,7 @@ export function buildReportWorkbook({
     ["حركات مخزون سالبة بلا تكلفة", profit.uncostedInventoryLosses, "حركة"],
     ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
     ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
+    ["أساس الفترة", "المبيعات حسب تاريخ الطلب؛ المرتجعات وعكس الدفعات حسب تاريخ الحدث", ""],
     ["تنبيه", "النتيجة التشغيلية قبل الضريبة ومبنية على المصروفات المسجلة فقط؛ لا تمثل صافي الربح المحاسبي أو الضريبي.", ""],
   ], [34, 24, 16]);
 
@@ -79,6 +80,7 @@ export function buildReportWorkbook({
     ["قيمة المخزون", profit.inventoryValuationComplete ? profit.inventoryValue : "غير مكتملة", currency],
     ["أصناف مخزون غير مُقيّمة", profit.unvaluedStockItems, "صنف"],
     ["وقت اللقطة", profit.asOf, ""],
+    ["أساس الفترة", "المبيعات حسب تاريخ الطلب؛ المرتجعات وعكس الدفعات حسب تاريخ الحدث", ""],
     ["تنبيه", "النتيجة التشغيلية قبل الضريبة وبحسب المصروفات المسجلة فقط؛ لا تمثل صافي الربح المحاسبي أو الضريبي.", ""],
   ], [36, 24, 16]);
 

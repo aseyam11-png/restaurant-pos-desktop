@@ -114,6 +114,7 @@ const summaryRows = XLSX.utils.sheet_to_json(reopened.Sheets["ملخص"], { head
 assert.ok(summaryRows.some((row) => row[0] === "عدد الطلبات غير الملغاة" && row[1] === 12));
 
 const profitRows = XLSX.utils.sheet_to_json(reopened.Sheets["الربحية"], { header: 1 });
+assert.ok(profitRows.some((row) => row[0] === "أساس الفترة" && String(row[1]).includes("تاريخ الحدث")));
 assert.ok(profitRows.some((row) => row[0] === "الربح الإجمالي قبل الاستردادات" && row[1] === 220));
 assert.ok(profitRows.some((row) => row[0] === "صافي المبيعات بعد الاسترداد وقبل الضريبة" && row[1] === 380));
 assert.ok(profitRows.some((row) => row[0] === "الضريبة المعكوسة" && row[1] === 5));

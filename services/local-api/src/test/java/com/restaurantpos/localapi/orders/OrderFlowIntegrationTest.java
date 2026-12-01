@@ -339,6 +339,44 @@ class OrderFlowIntegrationTest {
     }
 
     @Test
+    void readyButUndeliveredPaidOrderCanBeRefundedThenCancelledWithoutDoubleRestock() {
+        cashShifts.open(new OpenShiftRequest(new BigDecimal("100.00"), "Owner"));
+        var category = catalog.createCategory(new CreateCategoryRequest("ReadyRefund-" + UUID.randomUUID(), 0));
+        var product = catalog.createProduct(new CreateProductRequest(
+            category.id(), "Ready refund stock", "piece", PricingMode.FIXED,
+            new BigDecimal("12.00"), true
+        ));
+        inventory.recordMovement(new RecordMovementRequest(
+            product.id(), MovementType.RECEIPT, new BigDecimal("4.000"),
+            "Opening stock", "Owner", new BigDecimal("3.00")
+        ));
+
+        OrderView order = orders.createOrder("ready-refund-" + UUID.randomUUID(), new CreateOrderRequest(
+            "Ready refund customer", OrderType.TAKEAWAY,
+            List.of(new OrderLineRequest(product.id(), new BigDecimal("2.000"), null)),
+            BigDecimal.ZERO, BigDecimal.ZERO, "ILS",
+            List.of(new PaymentRequest(PaymentMethod.CASH, new BigDecimal("24.00"), null))
+        ));
+        orders.changePreparationStatus(order.id(), PreparationStatus.IN_PREPARATION);
+        orders.changePreparationStatus(order.id(), PreparationStatus.READY);
+
+        OrderView refunded = orders.refundOrder(order.id(), "Customer refused before handoff", "Owner");
+        assertEquals(PaymentStatus.REFUNDED, refunded.paymentStatus());
+        assertEquals(new BigDecimal("100.00"), cashShifts.active().expectedCash());
+
+        OrderView cancelled = orders.cancelOrder(order.id(), "Cancelled after refund before handoff");
+        assertEquals(PreparationStatus.CANCELLED, cancelled.preparationStatus());
+        assertEquals(PaymentStatus.REFUNDED, cancelled.paymentStatus());
+        var balance = inventory.listBalances("Ready refund stock", false, 10).get(0);
+        assertEquals(new BigDecimal("4.000"), balance.quantityOnHand());
+        assertEquals(new BigDecimal("12.0000"), balance.inventoryValue());
+        assertEquals(new BigDecimal("3.000000"), balance.averageUnitCost());
+        assertEquals(0L, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM sales_returns WHERE order_id = ?", Long.class, order.id()
+        ));
+    }
+
+    @Test
     void fullSalesReturnRestocksOnlySaleableLinesAndIsIdempotent() {
         cashShifts.open(new OpenShiftRequest(new BigDecimal("100.00"), "Owner"));
         var category = catalog.createCategory(new CreateCategoryRequest("SalesReturn-" + UUID.randomUUID(), 0));

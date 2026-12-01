@@ -20,3 +20,12 @@ CI passing is necessary but is not a substitute for the manual evidence column. 
 - PDF output uses the WebView/OS print dialog. The operator must choose Save as PDF; this is not a server-generated PDF file download.
 - The operating result is before tax: it subtracts refund allocations, COGS, priced negative inventory movements and recorded expenses. It is withheld when COGS or inventory-loss costs are incomplete and does not include unrecorded expenses. It is not a statutory net-profit figure.
 - Full-order returns now have an audited RESTOCK/WRITE_OFF/NOT_TRACKED workflow: only RESTOCK reverses COGS and increases stock at the original sale cost. Partial-line returns and partial payment refunds are not implemented. Historical order lines without a reliable stock-tracking snapshot are blocked from automated returns; they require stock reconciliation first.
+
+
+## Sales return accounting boundaries
+
+- Full-order customer returns are supported only after delivery. Every order line must be represented: stock-tracked lines are RESTOCK or WRITE_OFF; non-stock-tracked lines are NOT_TRACKED.
+- The return, inventory restock at original cost, confirmed-payment reversals, audit event, and outbox event are committed in one transaction and protected by an order lock, unique order return, and idempotency key.
+- Pre-handoff refunds are a separate operation: refund confirmed payments first, then cancel the undelivered order to restore stock. A delivered order cannot use that path.
+- Partial quantity/line returns are not implemented. The operating report records sales on order date and returns/refund events on their execution date; periods containing only returns can therefore show negative sales and negative net COGS.
+- Wallet and card funds are not transferred by the POS. Their refund settlement must be completed and verified externally; the POS records the refund ledger event only.

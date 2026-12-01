@@ -209,6 +209,49 @@ class ReportsIntegrationTest {
             .andExpect(jsonPath("$.profitAfterInventoryLossesBeforeTax").value(-5.0))
             .andExpect(jsonPath("$.recordedOperatingExpenses").value(2.0))
             .andExpect(jsonPath("$.operatingResultBeforeTax").value(-7.0));
+
+        jdbc.update(
+            "UPDATE sales_returns SET created_at = now() + INTERVAL '1 day' WHERE order_id = ?",
+            order.id()
+        );
+        jdbc.update(
+            "UPDATE payment_refunds SET created_at = now() + INTERVAL '1 day' WHERE order_id = ?",
+            order.id()
+        );
+
+        String tomorrow = LocalDate.now(ZoneId.systemDefault()).plusDays(1).toString();
+        String currentSnapshot = java.time.OffsetDateTime.now(ZoneId.systemDefault()).minusSeconds(1).toString();
+        String futureSnapshot = java.time.OffsetDateTime.now(ZoneId.systemDefault()).plusDays(2).toString();
+
+        mvc.perform(get("/api/v1/reports/sales/profit")
+            .param("from", date)
+            .param("to", date)
+            .param("asOf", currentSnapshot)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.salesAfterDiscountBeforeTax").value(20.0))
+            .andExpect(jsonPath("$.refundedSalesBeforeTax").value(0.0))
+            .andExpect(jsonPath("$.restockedReturnCost").value(0.0))
+            .andExpect(jsonPath("$.netCostOfGoodsSold").value(10.0))
+            .andExpect(jsonPath("$.operatingResultBeforeTax").value(3.0));
+
+        mvc.perform(get("/api/v1/reports/sales/profit")
+            .param("from", tomorrow)
+            .param("to", tomorrow)
+            .param("asOf", futureSnapshot)
+            .header("X-POS-Local-Token", "integration-test-token")
+            .header("Authorization", "Bearer " + owner.accessToken()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.salesAfterDiscountBeforeTax").value(0.0))
+            .andExpect(jsonPath("$.refundedSalesBeforeTax").value(20.0))
+            .andExpect(jsonPath("$.refundedTax").value(0.0))
+            .andExpect(jsonPath("$.restockedReturnCost").value(10.0))
+            .andExpect(jsonPath("$.netCostOfGoodsSold").value(-10.0))
+            .andExpect(jsonPath("$.netSalesAfterRefundsBeforeTax").value(-20.0))
+            .andExpect(jsonPath("$.grossProfitAfterRefundsBeforeTax").value(-10.0))
+            .andExpect(jsonPath("$.recordedOperatingExpenses").value(0.0))
+            .andExpect(jsonPath("$.operatingResultBeforeTax").value(-10.0));
     }
 
     @Test

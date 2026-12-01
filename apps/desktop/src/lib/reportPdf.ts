@@ -174,7 +174,7 @@ export function buildReportPdfHtml(input: ReportPdfInput): string {
 </header>
 <h2>الملخص المالي</h2>
 <div class="totals">${totals.map(([label, value]) => '<div class="metric"><span>' + escapeHtml(label) + '</span><strong>' + escapeHtml(value) + '</strong></div>').join("")}</div>
-<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>${escapeHtml(valuationWarning)}<br>النتيجة التشغيلية قبل الضريبة تخصم الاستردادات قبل الضريبة وCOGS بعد عكس تكلفة الأصناف المعادة للمخزون والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة فقط. تُحجب عند نقص تكلفة المبيعات أو خسائر المخزون. لا تشمل مصروفات غير مسجلة ولا تمثل صافي الربح المحاسبي أو الضريبي.</div>
+<div class="notes">${escapeHtml(costWarning)}<br>${escapeHtml(inventoryWarning)}<br>${escapeHtml(valuationWarning)}<br>أساس الفترة: المبيعات حسب تاريخ الطلب، والمرتجعات وعكس الدفعات حسب تاريخ تنفيذ الحدث.<br>النتيجة التشغيلية قبل الضريبة تخصم الاستردادات وCOGS بعد عكس تكلفة الأصناف المعادة للمخزون والهالك/الاستهلاك المسعّر والمصروفات التشغيلية المسجلة فقط. تُحجب عند نقص تكلفة المبيعات أو خسائر المخزون. لا تشمل مصروفات غير مسجلة ولا تمثل صافي الربح المحاسبي أو الضريبي.</div>
 <h2>التحصيل حسب طريقة الدفع</h2>
 ${table(["طريقة الدفع","عدد الدفعات","المؤكد","المعلّق","المسترد"], paymentRows)}
 <h2>مبيعات المنتجات</h2>

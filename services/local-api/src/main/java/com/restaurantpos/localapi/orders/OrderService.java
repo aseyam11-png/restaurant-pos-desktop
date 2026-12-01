@@ -429,7 +429,7 @@ public class OrderService {
             orderId
         );
         if (order == null) throw PosException.notFound("Order was not found.");
-        if (("READY".equals(order.preparationStatus()) || "DELIVERED".equals(order.preparationStatus())) && !fullSalesReturn) {
+        if ("DELIVERED".equals(order.preparationStatus()) && !fullSalesReturn) {
             throw PosException.conflict(
                 "ORDER_REQUIRES_SALES_RETURN",
                 "An order ready for handoff or already delivered must use the full sales-return workflow."

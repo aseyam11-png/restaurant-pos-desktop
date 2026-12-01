@@ -399,7 +399,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
     ? Math.max(0, Math.round((selectedOrder.total - activePaymentTotal) * 100) / 100)
     : 0;
   const canReturn = Boolean(selectedOrder)
-    && ["READY", "DELIVERED"].includes(selectedOrder!.preparationStatus)
+    && selectedOrder!.preparationStatus === "DELIVERED"
     && selectedOrder!.paymentStatus !== "REFUNDED"
     && selectedOrder!.lines.every((line) => line.stockTrackingSnapshotKnown)
     && !salesReturn;
@@ -609,7 +609,7 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                   </div>
                 )}
                 {canManage && confirmedPayments.length > 0 && selectedOrder.paymentStatus !== "REFUNDED"
-                  && !["READY", "DELIVERED"].includes(selectedOrder.preparationStatus) && (
+                  && selectedOrder.preparationStatus !== "DELIVERED" && (
                   <div className="order-reason-action">
                     <label>سبب عكس الدفعات
                       <input value={refundReason} onChange={(event) => setRefundReason(event.target.value)} maxLength={240} placeholder="سبب واضح يُحفظ في سجل التدقيق" disabled={busy} />
@@ -628,6 +628,9 @@ export function OrdersPage({ enabled, canManage, actorName }: Props) {
                 )}
                 {selectedOrder.preparationStatus === "DELIVERED" && !salesReturn && (
                   <p className="form-hint">الطلب المسلّم لا يمكن إلغاؤه أو عكس دفعاته منفردة. استخدم مسار المرتجع الكامل لتسجيل حالة الأصناف وعكس قيمة الفاتورة.</p>
+                )}
+                {selectedOrder.preparationStatus === "READY" && confirmedPayments.length > 0 && (
+                  <p className="form-hint">الطلب جاهز ولم يُسلّم بعد: سجّل عكس الدفعات المؤكدة أولاً، ثم ألغِ الطلب لإرجاع الأصناف المخزنية إلى الرصيد.</p>
                 )}
                 {["READY", "DELIVERED"].includes(selectedOrder.preparationStatus)
                   && selectedOrder.lines.some((line) => !line.stockTrackingSnapshotKnown)

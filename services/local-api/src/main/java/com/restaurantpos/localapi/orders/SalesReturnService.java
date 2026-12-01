@@ -90,10 +90,10 @@ public class SalesReturnService {
             return new SalesReturnResult(getReturn(committedReplay.id()), orders.getOrder(orderId));
         }
 
-        if (!"READY".equals(order.preparationStatus()) && !"DELIVERED".equals(order.preparationStatus())) {
+        if (!"DELIVERED".equals(order.preparationStatus())) {
             throw PosException.conflict(
                 "ORDER_NOT_RETURNABLE",
-                "A full customer return is available only after the order is ready for handoff or delivered. Cancel an undelivered order instead."
+                "A customer sales return with stock disposition is available only after delivery. For a ready but not yet handed-off order, refund confirmed payments and then cancel it."
             );
         }
         if ("REFUNDED".equals(order.paymentStatus())) {

@@ -107,6 +107,7 @@ public class ReportsController {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @GetMapping("/sales/profit")
     public ProfitSummary profitSummary(
         @RequestParam(required = false) LocalDate from,
@@ -126,18 +127,9 @@ public class ReportsController {
                   ELSE 0
                 END
               ), 0) AS sales_after_discount,
-              COALESCE(SUM(ol.cogs_amount), 0) AS original_cogs_amount,
-              COALESCE(SUM(
-                CASE WHEN sales_returns.id IS NOT NULL THEN ROUND(sales_return_lines.inventory_cost_value, 2) ELSE 0 END
-              ), 0) AS restocked_return_cost
+              COALESCE(SUM(ol.cogs_amount), 0) AS original_cogs_amount
             FROM order_lines ol
             JOIN orders o ON o.id = ol.order_id
-            LEFT JOIN sales_return_lines
-              ON sales_return_lines.order_line_id = ol.id
-             AND sales_return_lines.disposition = 'RESTOCK'
-            LEFT JOIN sales_returns
-              ON sales_returns.id = sales_return_lines.return_id
-             AND sales_returns.created_at <= ?
             WHERE o.created_at >= ? AND o.created_at < ?
               AND o.created_at <= ?
               AND o.preparation_status <> 'CANCELLED'
@@ -146,10 +138,9 @@ public class ReportsController {
                 rs.getLong("sold_lines"),
                 rs.getLong("uncosted_lines"),
                 rs.getBigDecimal("sales_after_discount"),
-                rs.getBigDecimal("original_cogs_amount"),
-                rs.getBigDecimal("restocked_return_cost")
-            ) : new ProfitTotals(0, 0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
-            snapshotAt, range.startAt(), range.endAt(), snapshotAt
+                rs.getBigDecimal("original_cogs_amount")
+            ) : new ProfitTotals(0, 0, BigDecimal.ZERO, BigDecimal.ZERO),
+            range.startAt(), range.endAt(), snapshotAt
         );
 
         RefundTotals refunds = jdbc.query(
@@ -160,9 +151,7 @@ public class ReportsController {
                 sr.sales_reversed_before_tax,
                 sr.tax_reversed
               FROM sales_returns sr
-              JOIN orders o ON o.id = sr.order_id
-              WHERE o.created_at >= ? AND o.created_at < ?
-                AND o.created_at <= ? AND sr.created_at <= ?
+              WHERE sr.created_at >= ? AND sr.created_at < ? AND sr.created_at <= ?
               UNION ALL
               SELECT
                 o.id AS order_id,
@@ -180,10 +169,13 @@ public class ReportsController {
                 ) AS tax_reversed
               FROM payment_refunds pr
               JOIN orders o ON o.id = pr.order_id
-              WHERE o.created_at >= ? AND o.created_at < ?
-                AND o.created_at <= ? AND pr.created_at <= ?
+              WHERE pr.created_at >= ? AND pr.created_at < ? AND pr.created_at <= ?
+                AND o.created_at <= ?
                 AND o.preparation_status <> 'CANCELLED'
-                AND NOT EXISTS (SELECT 1 FROM sales_returns sr WHERE sr.order_id = o.id)
+                AND NOT EXISTS (
+                  SELECT 1 FROM sales_returns sr
+                  WHERE sr.order_id = o.id AND sr.created_at <= ?
+                )
               GROUP BY o.id, o.total, o.subtotal, o.discount_amount, o.tax_amount
             )
             SELECT
@@ -197,8 +189,20 @@ public class ReportsController {
                     rs.getBigDecimal("refunded_tax")
                 )
                 : new RefundTotals(BigDecimal.ZERO, BigDecimal.ZERO),
-            range.startAt(), range.endAt(), snapshotAt, snapshotAt,
-            range.startAt(), range.endAt(), snapshotAt, snapshotAt
+            range.startAt(), range.endAt(), snapshotAt,
+            range.startAt(), range.endAt(), snapshotAt, snapshotAt, snapshotAt
+        );
+
+        BigDecimal restockedReturnCost = jdbc.query(
+            """
+            SELECT COALESCE(SUM(ROUND(srl.inventory_cost_value, 2)), 0)
+            FROM sales_return_lines srl
+            JOIN sales_returns sr ON sr.id = srl.return_id
+            WHERE srl.disposition = 'RESTOCK'
+              AND sr.created_at >= ? AND sr.created_at < ? AND sr.created_at <= ?
+            """,
+            rs -> rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO,
+            range.startAt(), range.endAt(), snapshotAt
         );
 
         InventoryLossTotals inventoryLoss = jdbc.query(
@@ -246,7 +250,7 @@ public class ReportsController {
         boolean salesCostComplete = totals.uncostedLines() == 0;
         boolean inventoryLossCostComplete = inventoryLoss.uncostedLosses() == 0;
         BigDecimal netCogs = salesCostComplete
-            ? totals.cogsAmount().subtract(totals.restockedReturnCost()).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
+            ? totals.cogsAmount().subtract(restockedReturnCost).setScale(2, RoundingMode.HALF_UP)
             : null;
         BigDecimal grossProfit = salesCostComplete
             ? totals.salesAfterDiscount().subtract(totals.cogsAmount()).setScale(2, RoundingMode.HALF_UP)
@@ -276,7 +280,7 @@ public class ReportsController {
             totals.salesAfterDiscount().setScale(2, RoundingMode.HALF_UP),
             salesCostComplete ? totals.cogsAmount().setScale(2, RoundingMode.HALF_UP) : null,
             grossProfit, margin,
-            totals.restockedReturnCost().setScale(2, RoundingMode.HALF_UP),
+            restockedReturnCost.setScale(2, RoundingMode.HALF_UP),
             netCogs,
             refunds.refundedSalesBeforeTax().setScale(2, RoundingMode.HALF_UP),
             refunds.refundedTax().setScale(2, RoundingMode.HALF_UP),
@@ -486,7 +490,7 @@ public class ReportsController {
         BigDecimal inventoryValue
     ) {}
 
-    private record ProfitTotals(long soldLines, long uncostedLines, BigDecimal salesAfterDiscount, BigDecimal cogsAmount, BigDecimal restockedReturnCost) {}
+    private record ProfitTotals(long soldLines, long uncostedLines, BigDecimal salesAfterDiscount, BigDecimal cogsAmount) {}
     private record RefundTotals(BigDecimal refundedSalesBeforeTax, BigDecimal refundedTax) {}
     private record InventoryLossTotals(long uncostedLosses, BigDecimal inventoryLossValue) {}
     private record InventoryTotals(long unvaluedStockItems, BigDecimal inventoryValue) {}
