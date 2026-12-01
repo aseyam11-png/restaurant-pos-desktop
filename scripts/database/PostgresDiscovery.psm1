@@ -11,7 +11,7 @@ function Get-PostgresClientMajor {
     if ($LASTEXITCODE -ne 0) {
         throw "Could not read the PostgreSQL client version from '$ClientPath'."
     }
-    if ("$versionOutput" -notmatch '\\bPostgreSQL\\)\\s+(\\d+)\\.') {
+    if ("$versionOutput" -notmatch '\bPostgreSQL\)\s+(\d+)\.') {
         throw "Could not parse the PostgreSQL major version from '$versionOutput'."
     }
     return [int]$Matches[1]
@@ -22,11 +22,11 @@ function Find-PostgresClient {
     if (Test-Path -LiteralPath $root -PathType Container) {
         $candidates = @(
             Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '^\\d+$' } |
+                Where-Object { $_.Name -match '^\d+$' } |
                 Sort-Object { [int]$_.Name } -Descending
         )
         foreach ($candidate in $candidates) {
-            $path = Join-Path $candidate.FullName "bin\\psql.exe"
+            $path = Join-Path $candidate.FullName "bin\psql.exe"
             if (Test-Path -LiteralPath $path -PathType Leaf) {
                 return [pscustomobject]@{
                     Path = $path
@@ -53,7 +53,7 @@ function Select-PostgresService {
 
     $matching = @(
         $Services | Where-Object {
-            $_.Name -match '^postgresql-x64-(\\d+)$' -and [int]$Matches[1] -eq $ClientMajor
+            $_.Name -match '^postgresql-x64-(\d+)$' -and [int]$Matches[1] -eq $ClientMajor
         }
     )
     if ($matching.Count -eq 0) {
