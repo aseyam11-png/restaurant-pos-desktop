@@ -91,6 +91,18 @@ jobs:
           test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'restaurant_pos'")" = "t"
           unset PGPASSWORD
 
+          # Re-running the bootstrap against the already-migrated legacy database
+          # must preserve its existing business rows and ownership migration.
+          printf '%s\\n' \
+            'postgres' \
+            'ci-postgres-admin-password' \
+            'ci-runtime-password' \
+            'ci-migrator-password' \
+            | POS_DB_NAME=pos_bootstrap_legacy_test bash scripts/database/bootstrap-postgres.sh
+          export PGPASSWORD=ci-runtime-password
+          test "$(psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U restaurant_pos_runtime -d pos_bootstrap_legacy_test -tAc "SELECT value FROM legacy_owned_fixture WHERE id = 1")" = "ownership-preserved"
+          unset PGPASSWORD
+
           export PGPASSWORD=ci-postgres-admin-password
           psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres <<'SQL'
           CREATE ROLE restaurant_pos_retire_fixture WITH LOGIN PASSWORD 'ci-retire-password';
