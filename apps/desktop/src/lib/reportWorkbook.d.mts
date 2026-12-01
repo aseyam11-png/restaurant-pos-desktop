@@ -2,6 +2,7 @@ import type {
   CashShiftReportRow,
   ExpenseView,
   PaymentMethodSummary,
+  ProfitSummary,
   ProductSalesRow,
   PurchaseReportRow,
   SalesSummary,
@@ -12,6 +13,7 @@ export interface ReportWorkbookInput {
   summary: SalesSummary;
   currency: string;
   paymentMethods: PaymentMethodSummary[];
+  profit: ProfitSummary;
   products: ProductSalesRow[];
   purchases: PurchaseReportRow[];
   suppliers: Supplier[];

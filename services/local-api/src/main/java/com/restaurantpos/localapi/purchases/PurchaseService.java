@@ -86,7 +86,7 @@ public class PurchaseService {
       id,purchase_id,product_id,product_no_snapshot,product_name_snapshot,unit_snapshot,
       quantity,unit_cost,line_total,discount_allocated,net_unit_cost
     ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-    """,UUID.randomUUID(),purchaseId,line.product().id(),line.product().number(),line.product().name(),line.product().unit(),line.quantity(),line.cost(),line.total(),line.discountAllocated(),line.netUnitCost();
+    """,UUID.randomUUID(),purchaseId,line.product().id(),line.product().number(),line.product().name(),line.product().unit(),line.quantity(),line.cost(),line.total(),line.discountAllocated(),line.netUnitCost());
    valuation.receive(
     line.product().id(),line.quantity(),line.netTotal(),"PURCHASE","PURCHASE",purchaseId,
     "Supplier purchase posted",CurrentActor.name()
